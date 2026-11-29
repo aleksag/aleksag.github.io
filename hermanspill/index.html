@@ -7,6 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#1d1424">
+<meta name="apple-mobile-web-app-title" content="Bacon Challenge">
 <title>Hermans Bacon Challenge</title>
 <style>
   html,body{margin:0;width:100%;height:100%;background:#1d1424;overflow:hidden;touch-action:none;overscroll-behavior:none;
@@ -330,6 +331,11 @@ function pointerPos(e) {   // screen -> game coordinates (accounts for the extra
 }
 /* fullscreen (works in desktop browsers and Android; iPhone Safari has no fullscreen API) */
 const FS_OK = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const TOUCH = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+const STANDALONE = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+const SHOW_FS = !STANDALONE && (FS_OK || TOUCH);   // phones always get the button (iPhone shows a how-to card instead)
+const BS = TOUCH ? 1.4 : 1;                        // bigger corner buttons on touch screens
+let fsHelpUntil = 0;
 const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
 function toggleFullscreen() {
   try {
@@ -343,10 +349,11 @@ function toggleFullscreen() {
 let fsTried = false;
 addEventListener('pointerdown', e => {
   SFX.init();
+  if (performance.now() < fsHelpUntil) { fsHelpUntil = 0; e.preventDefault(); return; }   // tap closes the fullscreen help card
   const [x, y] = pointerPos(e);
-  if (y > H - 52 && y < H + 4) {
-    if (x > W - 62 && x < W + 4) { SFX.toggle(); return; }
-    if (FS_OK && x > W - 108 && x <= W - 62) { toggleFullscreen(); return; }
+  if (y < 56 * BS && y > -4) {   // buttons live in the top-right corner
+    if (x > W - 62 * BS && x < W + 4) { SFX.toggle(); return; }
+    if (SHOW_FS && x > W - 112 * BS && x <= W - 62 * BS) { if (FS_OK) toggleFullscreen(); else fsHelpUntil = performance.now() + 15000; return; }
   }
   e.preventDefault();
   if (G.phase === 'title' || G.phase === 'over' || G.phase === 'shop') {
@@ -840,33 +847,35 @@ function drawHUD() {
   const showHud = G.phase !== 'shop' && G.phase !== 'title';
   if (showHud) { txt('POENG', 24, 22, 13, '#ffe9a8', '#2a1a12', 'left'); txt(String(G.score), 24, 48, 32, '#fff', '#2a1a12', 'left'); }
   if (G.combo >= 2) txt('KOMBO x' + Math.min(5, 1 + Math.floor(G.combo / 2)), 24, 78, 16, '#ffd23f', '#2a1a12', 'left');
-  if (showHud) for (let i = 0; i < 3; i++) heart(W - 100 + i * 36, 34, 11, i < G.lives ? '#ff4d6d' : '#5b4a52');
+  if (showHud) for (let i = 0; i < 3; i++) heart(W - 262 + i * 36, 34, 11, i < G.lives ? '#ff4d6d' : '#5b4a52');
   if (G.phase !== 'title' && G.phase !== 'shop') {   // coins + progress to the next one
-    coinIcon(W - 112, 66, 11); txt('x ' + SAVE.coins, W - 94, 66, 20, '#fff', '#2a1a12', 'left');
-    const pr = (G.score % 500) / 500; outline(3); ctx.beginPath(); ctx.roundRect(W - 122, 82, 100, 9, 4); ctx.fillStyle = '#2d1c14'; ctx.fill();
-    ctx.save(); ctx.beginPath(); ctx.roundRect(W - 122, 82, 100, 9, 4); ctx.clip(); ctx.fillStyle = '#ffd23f'; ctx.fillRect(W - 122, 82, 100 * pr, 9); ctx.restore();
-    ctx.beginPath(); ctx.roundRect(W - 122, 82, 100, 9, 4); ctx.stroke();
+    coinIcon(W - 112, 82, 11); txt('x ' + SAVE.coins, W - 94, 82, 20, '#fff', '#2a1a12', 'left');
+    const pr = (G.score % 500) / 500; outline(3); ctx.beginPath(); ctx.roundRect(W - 122, 98, 100, 9, 4); ctx.fillStyle = '#2d1c14'; ctx.fill();
+    ctx.save(); ctx.beginPath(); ctx.roundRect(W - 122, 98, 100, 9, 4); ctx.clip(); ctx.fillStyle = '#ffd23f'; ctx.fillRect(W - 122, 98, 100 * pr, 9); ctx.restore();
+    ctx.beginPath(); ctx.roundRect(W - 122, 98, 100, 9, 4); ctx.stroke();
   }
   if (G.dish && G.phase !== 'title' && G.phase !== 'over') {
     txt(`BESTILLING: ${G.food.name} PÅ ${G.food.baseName}`, W / 2, 26, 19, '#fff', '#2a1a12');
     drawCookBar();
   }
   if (G.phase !== 'title') drawPower();
-  // mute icon
-  const mx = W - 34, my = H - 26; outline(3);
+  // mute + fullscreen buttons (top-right corner)
+  ctx.save(); ctx.translate(W, 0); ctx.scale(BS, BS); ctx.translate(-W, 0);
+  const mx = W - 34, my = 26; outline(3);
   ctx.beginPath(); ctx.roundRect(mx - 18, my - 16, 36, 32, 8); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(mx - 9, my - 4); ctx.lineTo(mx - 4, my - 4); ctx.lineTo(mx + 2, my - 10); ctx.lineTo(mx + 2, my + 10); ctx.lineTo(mx - 4, my + 4); ctx.lineTo(mx - 9, my + 4); ctx.closePath(); ctx.fill();
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
   if (SFX.muted) { ctx.beginPath(); ctx.moveTo(mx + 6, my - 5); ctx.lineTo(mx + 13, my + 5); ctx.moveTo(mx + 13, my - 5); ctx.lineTo(mx + 6, my + 5); ctx.stroke(); }
   else { ctx.beginPath(); ctx.arc(mx + 2, my, 7, -.9, .9); ctx.stroke(); ctx.beginPath(); ctx.arc(mx + 2, my, 12, -.9, .9); ctx.stroke(); }
-  if (FS_OK) {   // fullscreen button
-    const fx = W - 85, fy = H - 26; outline(3);
+  if (SHOW_FS) {   // fullscreen button
+    const fx = W - 85, fy = 26; outline(3);
     ctx.beginPath(); ctx.roundRect(fx - 18, fy - 16, 36, 32, 8); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.beginPath();
     const d = isFs() ? 3 : 0, o = isFs() ? 4 : 9;   // arrows point outward normally, inward when fullscreen
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => { const cx = fx + sx * (o - d + 1), cy = fy + sy * (o - d + 1); ctx.moveTo(cx - sx * (isFs() ? -5 : 5), cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy - sy * (isFs() ? -5 : 5)); });
     ctx.stroke();
   }
+  ctx.restore();
   if (G.freeze > 0 && G.phase !== 'shop' && G.phase !== 'title') txt('TIDSFRYS', 24, 104, 20, '#9fe6ff', '#12304a', 'left');
   // hints
   if (G.hint && G.phase === 'cook' && G.stage >= 1) txt('Nå! Hold inne, og slipp for å flippe!', W / 2, 104, 18, '#fff', '#2a1a12');
@@ -908,7 +917,7 @@ function drawBtn(label, x, y, w, h, col, size = 22) {
 function drawShop() {
   ctx.fillStyle = 'rgba(20,10,25,.62)'; ctx.fillRect(-ox, -oy, LW, LH);
   txt('BUTIKK', W / 2, 38, 54, '#ffd23f', '#3a1d10');
-  coinIcon(W - 120, 38, 16); txt(String(SAVE.coins), W - 96, 38, 34, '#fff', '#2a1a12', 'left');
+  coinIcon(50, 38, 16); txt(String(SAVE.coins), 74, 38, 34, '#fff', '#2a1a12', 'left');
   txt('Få 1 mynt for hver 500 poeng du scorer', W / 2, 80, 16, '#ffe9a8', '#2a1a12');
   const cols = [['pan', 'STEKEPANNE'], ['bg', 'BAKGRUNN'], ['top', 'BORDPLATE']], cw = 270, gap = 20, x0 = (W - (cw * 3 + gap * 2)) / 2;
   cols.forEach(([cat, title], ci) => {
@@ -938,6 +947,15 @@ function drawShop() {
   drawBtn('TILBAKE', W / 2 - 80, 436, 160, 44, '#c0392b', 24); addBtn('back', W / 2 - 80, 436, 160, 44);
   if (G.msgT > 0) txt(G.msg, W / 2, 500, 26, '#ffd23f', '#2a1a12');
   else txt('Trykk på en ting for å kjøpe eller bruke den  ·  valgene lagres i nettleseren', W / 2, 500, 15, '#d9cfe0', '#2a1a12');
+}
+function drawFsHelp() {
+  ctx.fillStyle = 'rgba(10,5,20,.8)'; ctx.fillRect(-ox, -oy, LW, LH);
+  panel(120, 110, 720, 320);
+  txt('FULLSKJERM', W / 2, 152, 40, '#ffd23f', '#3a1d10');
+  txt('iPhone lar ikke nettsider skjule adresselinjen selv.', W / 2, 204, 19, '#fff', '#1a0f14');
+  txt('Slik får du spillet i fullskjerm:', W / 2, 236, 19, '#ffe9a8', '#1a0f14');
+  ['1.  Trykk på Del-knappen (firkant med pil opp)', '2.  Velg «Legg til på Hjem-skjerm»', '3.  Åpne spillet fra ikonet på Hjem-skjermen'].forEach((l, i) => txt(l, W / 2, 282 + i * 34, 21, '#fff', '#1a0f14'));
+  txt('Trykk for å lukke', W / 2, 404, 16, '#9fe6ff', '#12304a');
 }
 function drawOver() {
   ctx.fillStyle = 'rgba(20,10,25,.6)'; ctx.fillRect(-ox, -oy, LW, LH);
@@ -970,6 +988,7 @@ function draw() {
   if (G.phase === 'shop') drawShop();
   if (G.phase === 'title') drawTitle();
   if (G.phase === 'over') drawOver();
+  if (performance.now() < fsHelpUntil) drawFsHelp();
 }
 
 let last = performance.now();
