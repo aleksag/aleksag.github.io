@@ -2,13 +2,17 @@
 <html lang="no">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1d1424">
 <title>Hermans Bacon Challenge</title>
 <style>
-  html,body{margin:0;height:100%;background:#1d1424;overflow:hidden;touch-action:none;
+  html,body{margin:0;width:100%;height:100%;background:#1d1424;overflow:hidden;touch-action:none;overscroll-behavior:none;
     user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-  body{display:flex;align-items:center;justify-content:center}
-  canvas{display:block;touch-action:none;cursor:pointer}
+  body{position:fixed;inset:0}
+  canvas{position:fixed;left:0;top:0;display:block;touch-action:none;cursor:pointer;transform-origin:0 0}
 </style>
 </head>
 <body>
@@ -17,18 +21,25 @@
 (() => {
 'use strict';
 const W = 960, H = 540;
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
-let scale = 1;
+const cv = document.getElementById('c'), mainCtx = cv.getContext('2d');
+let ctx = mainCtx;
+// The 960x540 game area is scaled to fit, and the scene is painted beyond it so the canvas
+// always fills the whole window/screen (ox/oy = extra space around the game area, LW/LH = full size).
+// On a portrait screen the whole canvas is rotated 90 degrees so the game uses the full phone screen.
+let scale = 1, ox = 0, oy = 0, LW = W, LH = H, rotated = false;
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  scale = Math.min(innerWidth / W, innerHeight / H);
-  cv.style.width = W * scale + 'px';
-  cv.style.height = H * scale + 'px';
-  cv.width = Math.round(W * scale * dpr);
-  cv.height = Math.round(H * scale * dpr);
-  ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), iw = innerWidth, ih = innerHeight;
+  rotated = ih > iw * 1.15;
+  const vw = rotated ? ih : iw, vh = rotated ? iw : ih;
+  scale = Math.min(vw / W, vh / H);
+  LW = vw / scale; LH = vh / scale; ox = (LW - W) / 2; oy = (LH - H) / 2;
+  cv.style.width = vw + 'px'; cv.style.height = vh + 'px';
+  cv.style.transform = rotated ? `translate(${iw}px,0) rotate(90deg)` : 'none';
+  cv.width = Math.round(vw * dpr); cv.height = Math.round(vh * dpr);
+  const k = scale * cv.width / vw;
+  ctx.setTransform(k, 0, 0, k, ox * k, oy * k);
 }
-addEventListener('resize', resize); resize();
+addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 120)); resize();
 
 if (!CanvasRenderingContext2D.prototype.roundRect) {
   CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
@@ -64,7 +75,7 @@ const SFX = (() => {
   let ac, master, sfxG, musG, noise, sizG, chOsc, chGain, muted = false, musicTimer = null;
   const now = () => ac.currentTime;
   function init() {
-    if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+    if (ac) { if (ac.state !== 'running' && !document.hidden) ac.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     ac = new AC();
     master = ac.createGain(); master.gain.value = muted ? 0 : .8; master.connect(ac.destination);
@@ -121,6 +132,10 @@ const SFX = (() => {
     init, tone, nz,
     toggle() { muted = !muted; if (master) master.gain.value = muted ? 0 : .8; return muted; },
     get muted() { return muted; },
+    get state() { return ac ? ac.state : 'none'; },
+    // pause every sound (music, sizzle, effects) while the page is in the background / phone is locked
+    suspend() { chargeStop(); if (ac && ac.state === 'running') ac.suspend(); },
+    resume() { if (ac && ac.state !== 'running') ac.resume(); },
     sizzle(level, heat) {
       if (!ac) return;
       sizG.gain.setTargetAtTime(level * .13 * (.8 + Math.random() * .4), now(), .05);
@@ -136,6 +151,9 @@ const SFX = (() => {
     ding(n) { [659, 784, 988, 1319].slice(0, n).forEach((f, i) => tone(f, .3, 'triangle', .24, null, i * .08)); },
     bad() { tone(320, .35, 'sawtooth', .13, 130); tone(240, .5, 'sawtooth', .13, 90, .28); },
     fire() { nz(1.2, .45, 'bandpass', 900, 250, 1); for (let i = 0; i < 4; i++) tone(i % 2 ? 700 : 520, .16, 'square', .09, null, i * .18); },
+    rainbow() { [523, 659, 784, 1047, 1319, 1568, 2093].forEach((f, i) => tone(f, .3, 'triangle', .2, null, i * .06)); },
+    freeze() { tone(1500, .7, 'sine', .22, 180); nz(.7, .25, 'bandpass', 4000, 300, 2); tone(90, 1.2, 'sine', .25, 60); },
+    unfreeze() { tone(200, .35, 'sine', .2, 1200); nz(.3, .2, 'bandpass', 500, 4000, 2); },
     coin() { tone(1319, .08, 'square', .1); tone(1760, .3, 'square', .1, null, .08); },
     buy() { [523, 659, 784, 1047].forEach((f, i) => tone(f, .25, 'triangle', .22, null, i * .07)); },
     deny() { tone(170, .22, 'square', .12, 120); },
@@ -176,6 +194,7 @@ const PANS = [
   { name: 'Kobber',    cost: 2, rim: '#c0703c', side: '#8a4524', inner: '#e39a62', handle: '#3b2a22', bonus: .1,  desc: '+10% grønn sone' },
   { name: 'Sølv',    cost: 4, rim: '#9aa5b1', side: '#6b7683', inner: '#cdd6de', handle: '#2b6cb0', bonus: .2,  desc: '+20% grønn sone' },
   { name: 'Gull',    cost: 7, rim: '#e3b232', side: '#a67c12', inner: '#ffd966', handle: '#7b2d8b', bonus: .3,  desc: '+30% grønn sone' },
+  { name: 'Regnbue', cost: 500, rainbow: true, rim: '#fff', side: '#fff', inner: '#3d3d55', handle: '#fff', bonus: .3, desc: '5% regnbue · 20% tidsfrys' },
 ];
 const BGS = [
   { name: 'Turkise fliser',  cost: 0, wall: '#46b3a8', style: 'tiles',   line: 'rgba(255,255,255,.17)', sky: '#9fe0ff', sun: '#ffe27a', cloud: true,  desc: 'Flisevegg' },
@@ -203,14 +222,33 @@ try {
     }
   }
 } catch (e) {}
+const FREEZE_SLOW = .3;   // time scale while frozen (holding the button)
+function rainbowGrad(x0, x1, l = 60) {
+  const g = ctx.createLinearGradient(x0, 0, x1, 0);
+  for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsl(${(i * 60 + G.time * 90) % 360},90%,${l}%)`);
+  return g;
+}
+function pcol(P, key, x0, x1) {
+  if (!P.rainbow || key === 'inner') return P[key];
+  return rainbowGrad(x0, x1, key === 'side' ? 38 : 58);
+}
 function persist() { try { localStorage.setItem('flipfry-save', JSON.stringify(SAVE)); } catch (e) {} }
+// On page load: make sure save data exists in localStorage (creates defaults on first visit,
+// and rewrites a missing/corrupt/old save in its cleaned-up form).
+function ensureSave() {
+  persist();
+  try { if (localStorage.getItem('flipfry-best') === null) localStorage.setItem('flipfry-best', best); } catch (e) {}
+}
+ensureSave();
+addEventListener('load', ensureSave);
+addEventListener('pageshow', ensureSave);   // also when restored from the back/forward cache
 
 function blankGame(phase) {
   return {
     phase, time: 0, score: 0, lives: 3, combo: 0, served: 0, lastFood: -1,
     food: FOODS[0], start: 3, win: 2, burn: 2.6, cookT: 2.4, stage: 0,
     item: { state: 'pan', x: pan.x, y: 0, vx: 0, vy: 0, rot: 0 }, dish: null,
-    coinsGiven: 0, msg: '', msgT: 0,
+    coinsGiven: 0, msg: '', msgT: 0, freeze: 0, frzFade: 0, rainbow: false,
     holding: false, pt: 0, power: 0, rt: 0, kind: '', banner: null, shake: 0, hint: true, overT: 0, leaveAt: 2, endAt: 2,
   };
 }
@@ -237,6 +275,7 @@ function startRound() {
   const sc = Math.max(.5, 1 - G.served * .035);
   G.food = f; G.start = f.start; G.win = f.win * sc * (1 + PANS[SAVE.sel.pan].bonus); G.burn = f.burn;
   G.cookT = 0; G.stage = 0; G.holding = false; G.power = 0; G.banner = null;
+  G.rainbow = !!PANS[SAVE.sel.pan].rainbow && Math.random() < .05;
   G.dish = { f, baseX: 430 + Math.random() * 330, cx: 1150, y: 438, bw: f.bw, slideT: 0, amp: clamp((G.served - 2) * 12, 0, 55), out: 0, sq: 0, item: null, topT: null, topLanded: false };
   G.item = { state: 'drop', x: pan.x, y: -60, vx: 0, vy: 0, rot: 0 };
   G.phase = 'intro';
@@ -272,7 +311,10 @@ function press() {
   if (G.phase === 'shop') return closeShop();
   if (G.phase === 'title') return newGame();
   if (G.phase === 'over') { if (G.overT > .8) newGame(); return; }
-  if (G.phase === 'cook') { G.phase = 'charge'; G.holding = true; G.pt = 0; G.power = 0; SFX.chargeStart(); }
+  if (G.phase === 'cook') { G.phase = 'charge'; G.holding = true; G.pt = 0; G.power = 0; SFX.chargeStart();
+    // rainbow pan: 20% chance each time you press that time freezes while you hold
+    if (PANS[SAVE.sel.pan].rainbow && Math.random() < .2) { G.freeze = 1; SFX.freeze(); floatText('TIDSFRYS!', W / 2, 150, '#9fe6ff', 40); }
+  }
 }
 function release() {
   if (G.phase !== 'charge') return;
@@ -282,11 +324,30 @@ function release() {
   pan.angV = -11; pan.tgt = 0; G.phase = 'fly'; G.hint = false;
   SFX.flip(pw);
 }
-function pointerPos(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+function pointerPos(e) {   // screen -> game coordinates (accounts for the extra space and for rotation)
+  const lx = rotated ? e.clientY : e.clientX, ly = rotated ? innerWidth - e.clientX : e.clientY;
+  return [lx / scale - ox, ly / scale - oy];
+}
+/* fullscreen (works in desktop browsers and Android; iPhone Safari has no fullscreen API) */
+const FS_OK = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+function toggleFullscreen() {
+  try {
+    const el = document.documentElement;
+    if (isFs()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+    const req = el.requestFullscreen || el.webkitRequestFullscreen; if (!req) return;
+    const r = req.call(el, { navigationUI: 'hide' });
+    if (r && r.then) r.then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }).catch(() => {});
+  } catch (e) {}
+}
+let fsTried = false;
 addEventListener('pointerdown', e => {
   SFX.init();
   const [x, y] = pointerPos(e);
-  if (x > W - 62 && y > H - 52) { SFX.toggle(); return; }
+  if (y > H - 52 && y < H + 4) {
+    if (x > W - 62 && x < W + 4) { SFX.toggle(); return; }
+    if (FS_OK && x > W - 108 && x <= W - 62) { toggleFullscreen(); return; }
+  }
   e.preventDefault();
   if (G.phase === 'title' || G.phase === 'over' || G.phase === 'shop') {
     const b = hitBtn(x, y);
@@ -295,10 +356,18 @@ addEventListener('pointerdown', e => {
   }
   press();
 }, { passive: false });
-addEventListener('pointerup', release);
+addEventListener('pointerup', e => {
+  release();
+  if (e.pointerType === 'touch' && !fsTried && FS_OK) { fsTried = true; toggleFullscreen(); }   // phones: go fullscreen on first touch
+});
 addEventListener('pointercancel', release);
 addEventListener('blur', release);
+// Silence the game when it goes to the background (phone locked, app/tab switched) and bring it back on return
+document.addEventListener('visibilitychange', () => { if (document.hidden) SFX.suspend(); else SFX.resume(); });
+addEventListener('pagehide', () => SFX.suspend());
+addEventListener('pageshow', () => { if (!document.hidden) SFX.resume(); });
 addEventListener('keydown', e => {
+  if (e.key === 'f' || e.key === 'F') { toggleFullscreen(); return; }
   if (e.key === 'm' || e.key === 'M') { SFX.init(); SFX.toggle(); return; }
   if ((e.key === 's' || e.key === 'S') && (G.phase === 'title' || G.phase === 'over')) { SFX.init(); openShop(); return; }
   if (e.key === 'Escape' && G.phase === 'shop') { closeShop(); return; }
@@ -323,6 +392,12 @@ function landOn() {
   it.state = 'landed'; it.rel = dx; it.p = cookP(G.cookT); d.item = it; d.sq = 1;
   G.phase = 'result'; G.rt = 0; G.shake = 7; G.leaveAt = 1.7; G.endAt = 2.3; G.kind = 'land';
   SFX.thud();
+  if (G.rainbow) {   // rainbow food: always 2000 points
+    const pts = 2000; G.score += pts; G.served++; G.combo++; awardCoins();
+    banner('REGNBUE!', `+${pts} poeng  ·  regnbuemat!`, '#ff8ad8'); confetti(d.cx, d.y - 30, 90); SFX.ding(4); SFX.rainbow();
+    if (d.f.base === 'bun') d.topT = -.35;
+    G.shake = 10; return;
+  }
   if (q < .3) {
     G.lives--; G.combo = 0; G.kind = 'bad'; G.leaveAt = 1.1; G.endAt = 1.8;
     banner(G.cookT < G.start ? 'RÅTT!' : 'BRENT!', 'Kunden sier USJ!  -1 liv', '#ff6b6b');
@@ -385,6 +460,9 @@ function update(dt) {
     it.vy += GRAV * dt; it.y += it.vy * dt;
     if (it.y >= inPanTop() && d.slideT > .15 || it.y >= inPanTop() + 2) {
       it.state = 'pan'; it.y = 0; pan.angV = 3; G.phase = 'cook'; SFX.drop();
+      if (PANS[SAVE.sel.pan].rainbow) {
+        if (G.rainbow) { SFX.rainbow(); floatText('REGNBUEMAT!', pan.x, pan.y - 110, '#ff8ad8', 30); }
+      }
       for (let i = 0; i < 10; i++) spawn({ x: pan.x + rnd(-40, 40), y: pan.y - 10, vx: rnd(-60, 60), vy: rnd(-200, -60), g: 500, life: rnd(.3, .6), size: rnd(2, 4), col: '#fff' });
     }
   }
@@ -404,6 +482,7 @@ function update(dt) {
     // sizzle particles
     const p = cookP(t);
     if (Math.random() < dt * (14 + p * 10)) spawn({ x: pan.x + rnd(-45, 45), y: pan.y - 8 + rnd(-6, 6), vx: rnd(-10, 10), vy: rnd(-40, -15), g: -10, life: rnd(.25, .5), size: rnd(1.5, 3.5), col: '#fff', type: 'bub' });
+    if (G.rainbow && Math.random() < dt * 26) spawn({ x: pan.x + rnd(-50, 50), y: pan.y - 12 + rnd(-10, 10), vx: rnd(-30, 30), vy: rnd(-90, -30), life: rnd(.4, .8), size: rnd(2, 4.5), col: `hsl(${rnd(0, 360) | 0},100%,65%)` });
     if (Math.random() < dt * (3 + (p < .6 ? 4 : 0))) spawn({ x: pan.x + rnd(-40, 40), y: pan.y - 16, vx: rnd(-8, 8), vy: rnd(-50, -30), life: rnd(.9, 1.5), size: 8, col: p < .6 ? '#ffffff' : '#555', type: 'smoke', grow: 18, alpha: p < .6 ? .22 : .38 });
     if (p > .7 && Math.random() < dt * (p - .65) * 40) spawn({ x: pan.x + rnd(-40, 40), y: pan.y - 16, vx: rnd(-15, 15), vy: rnd(-80, -50), life: rnd(1, 1.8), size: 10, col: '#222', type: 'smoke', grow: 26, alpha: .5 });
   }
@@ -521,6 +600,20 @@ function drawFood(id, p) {
   }
 }
 
+const rbCv = document.createElement('canvas'); rbCv.width = 480; rbCv.height = 280;
+const rbCtx = rbCv.getContext('2d');
+function drawFoodR(id, p) {   // rainbow-tinted food
+  if (!G.rainbow) return drawFood(id, p);
+  const main = ctx;
+  rbCtx.setTransform(1, 0, 0, 1, 0, 0); rbCtx.clearRect(0, 0, 480, 280);
+  rbCtx.setTransform(2, 0, 0, 2, 240, 140); ctx = rbCtx; drawFood(id, p); ctx = main;
+  rbCtx.setTransform(1, 0, 0, 1, 0, 0); rbCtx.globalCompositeOperation = 'source-atop'; rbCtx.globalAlpha = .72;
+  const g = rbCtx.createLinearGradient(140, 0, 340, 0);
+  for (let i = 0; i <= 6; i++) g.addColorStop(i / 6, `hsl(${(i * 60 + G.time * 120) % 360},95%,58%)`);
+  rbCtx.fillStyle = g; rbCtx.fillRect(0, 0, 480, 280);
+  rbCtx.globalCompositeOperation = 'source-over'; rbCtx.globalAlpha = 1;
+  main.drawImage(rbCv, -120, -70, 240, 140);
+}
 function drawBase(kind) {
   if (kind === 'toast') {
     outline(); ctx.beginPath(); ctx.roundRect(-56, -10, 112, 40, 16); ctx.fillStyle = '#935c24'; ctx.fill(); ctx.stroke();
@@ -580,7 +673,7 @@ function drawFront(d) {
 function drawDish(d) {
   ctx.save(); ctx.translate(d.cx, d.y); ctx.scale(1 + .1 * d.sq, 1 - .16 * d.sq);
   drawBase(d.f.base);
-  if (d.item) { ctx.save(); ctx.translate(d.item.rel, -(d.f.rest + d.f.half)); drawFood(d.f.id, d.item.p); ctx.restore(); }
+  if (d.item) { ctx.save(); ctx.translate(d.item.rel, -(d.f.rest + d.f.half)); drawFoodR(d.f.id, d.item.p); ctx.restore(); }
   drawFront(d);
   ctx.restore();
 }
@@ -588,21 +681,21 @@ function drawDish(d) {
 /* ---------------------------------------------------------------- scene */
 function drawBG() {
   const T = BGS[SAVE.sel.bg], C = TOPS[SAVE.sel.top];
-  ctx.fillStyle = T.wall; ctx.fillRect(0, 0, W, 372);
-  ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, 372); ctx.clip();
-  if (T.style === 'stripes') { ctx.fillStyle = T.line; for (let x = 0; x < W; x += 120) ctx.fillRect(x, 0, 60, 372); }
+  ctx.fillStyle = T.wall; ctx.fillRect(-ox, -oy, LW, 372 + oy);
+  ctx.save(); ctx.beginPath(); ctx.rect(-ox, -oy, LW, 372 + oy); ctx.clip();
+  if (T.style === 'stripes') { ctx.fillStyle = T.line; for (let x = -Math.ceil(ox / 120) * 120; x < W + ox; x += 120) ctx.fillRect(x, -oy, 60, 372 + oy); }
   else if (T.style === 'brick') {
     ctx.strokeStyle = T.line; ctx.lineWidth = 3; ctx.beginPath();
-    for (let r = 0; r <= 12; r++) { const y = r * 31; ctx.moveTo(0, y); ctx.lineTo(W, y); for (let x = (r % 2) * 45; x < W; x += 90) { ctx.moveTo(x, y); ctx.lineTo(x, y + 31); } }
+    for (let r = -Math.ceil(oy / 31); r <= 12; r++) { const y = r * 31; ctx.moveTo(-ox, y); ctx.lineTo(W + ox, y); for (let x = -Math.ceil(ox / 90) * 90 + (Math.abs(r) % 2) * 45; x < W + ox; x += 90) { ctx.moveTo(x, y); ctx.lineTo(x, y + 31); } }
     ctx.stroke();
   } else {
     ctx.strokeStyle = T.line; ctx.lineWidth = 2; ctx.beginPath();
-    for (let x = 0; x <= W; x += 60) { ctx.moveTo(x, 0); ctx.lineTo(x, 372); }
-    for (let y = 0; y <= 372; y += 60) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    for (let x = -Math.ceil(ox / 60) * 60; x <= W + ox; x += 60) { ctx.moveTo(x, -oy); ctx.lineTo(x, 372); }
+    for (let y = -Math.ceil(oy / 60) * 60; y <= 372; y += 60) { ctx.moveTo(-ox, y); ctx.lineTo(W + ox, y); }
     ctx.stroke();
   }
   ctx.restore();
-  ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fillRect(0, 330, W, 42);
+  ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fillRect(-ox, 330, LW, 42);
   // window
   outline(4); ctx.beginPath(); ctx.roundRect(740, 82, 160, 128, 10); ctx.fillStyle = T.sky; ctx.fill(); ctx.stroke();
   ell(860, 118, 20, 20); ctx.fillStyle = T.sun; ctx.fill();
@@ -621,29 +714,29 @@ function drawBG() {
   const a = G.time * .5; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(480, 135); ctx.lineTo(480 + Math.sin(a) * 20, 135 - Math.cos(a) * 20); ctx.moveTo(480, 135); ctx.lineTo(480 + Math.sin(a / 12) * 12, 135 - Math.cos(a / 12) * 12); ctx.stroke();
   // counter
   const g = ctx.createLinearGradient(0, 372, 0, 510); g.addColorStop(0, C.c1); g.addColorStop(1, C.c2);
-  ctx.fillStyle = g; ctx.fillRect(0, 372, W, 140);
-  ctx.fillStyle = C.edge; ctx.fillRect(0, 366, W, 10);
-  ctx.save(); ctx.beginPath(); ctx.rect(0, 376, W, 130); ctx.clip();
+  ctx.fillStyle = g; ctx.fillRect(-ox, 372, LW, 140);
+  ctx.fillStyle = C.edge; ctx.fillRect(-ox, 366, LW, 10);
+  ctx.save(); ctx.beginPath(); ctx.rect(-ox, 376, LW, 130); ctx.clip();
   if (C.style === 'wood') {
     ctx.strokeStyle = 'rgba(140,95,50,.14)'; ctx.lineWidth = 3; ctx.beginPath();
-    for (let i = 0; i < 9; i++) { const y = 392 + i * 14; ctx.moveTo(0, y); ctx.bezierCurveTo(300, y - 6, 600, y + 6, W, y - 2); }
+    for (let i = 0; i < 9; i++) { const y = 392 + i * 14; ctx.moveTo(-ox, y); ctx.bezierCurveTo(300, y - 6, 600, y + 6, W + ox, y - 2); }
     ctx.stroke();
   } else if (C.style === 'marble') {
     ctx.strokeStyle = 'rgba(110,120,160,.3)'; ctx.lineWidth = 2; ctx.beginPath();
-    for (let i = 0; i < 7; i++) { const x = i * 150 - 30; ctx.moveTo(x, 376); ctx.bezierCurveTo(x + 60, 420, x - 40, 460, x + 90, 506); }
+    for (let i = -4; i < 11; i++) { const x = i * 150 - 30; ctx.moveTo(x, 376); ctx.bezierCurveTo(x + 60, 420, x - 40, 460, x + 90, 506); }
     ctx.stroke(); ctx.lineWidth = 1; ctx.beginPath();
-    for (let i = 0; i < 7; i++) { const x = i * 150 + 40; ctx.moveTo(x, 376); ctx.bezierCurveTo(x - 50, 410, x + 50, 470, x - 20, 506); }
+    for (let i = -4; i < 11; i++) { const x = i * 150 + 40; ctx.moveTo(x, 376); ctx.bezierCurveTo(x - 50, 410, x + 50, 470, x - 20, 506); }
     ctx.stroke();
   } else if (C.style === 'check') {
     ctx.fillStyle = 'rgba(217,58,58,.9)';
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 21; c++) if ((r + c) % 2) ctx.fillRect(c * 48, 376 + r * 28, 48, 28);
+    for (let r = 0; r < 5; r++) for (let c = -Math.ceil(ox / 48); c < 21 + Math.ceil(ox / 48); c++) if ((r + c + 100) % 2) ctx.fillRect(c * 48, 376 + r * 28, 48, 28);
   } else if (C.style === 'granite') {
-    for (let i = 0; i < 260; i++) { const x = (i * 137.5) % W, y = 376 + (i * 61.3) % 130; ctx.fillStyle = i % 2 ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.25)'; ctx.fillRect(x, y, 2 + (i % 3), 2 + (i % 2)); }
+    for (let i = 0; i < 260 * LW / W; i++) { const x = (i * 137.5) % LW - ox, y = 376 + (i * 61.3) % 130; ctx.fillStyle = i % 2 ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.25)'; ctx.fillRect(x, y, 2 + (i % 3), 2 + (i % 2)); }
   }
   ctx.restore();
-  ctx.fillStyle = C.lip; ctx.fillRect(0, 506, W, 10); ctx.fillStyle = C.front; ctx.fillRect(0, 516, W, 24);
-  ctx.fillStyle = 'rgba(0,0,0,.2)'; for (let x = 160; x < W; x += 320) ctx.fillRect(x, 516, 3, 24);
-  outline(); ctx.beginPath(); ctx.moveTo(0, 366); ctx.lineTo(W, 366); ctx.stroke();
+  ctx.fillStyle = C.lip; ctx.fillRect(-ox, 506, LW, 10); ctx.fillStyle = C.front; ctx.fillRect(-ox, 516, LW, 24 + oy);
+  ctx.fillStyle = 'rgba(0,0,0,.2)'; for (let x = 160 - Math.ceil(ox / 320) * 320; x < W + ox; x += 320) ctx.fillRect(x, 516, 3, 24);
+  outline(); ctx.beginPath(); ctx.moveTo(-ox, 366); ctx.lineTo(W + ox, 366); ctx.stroke();
 }
 function drawStove() {
   outline(); ell(pan.x, 446, 122, 30); ctx.fillStyle = '#3b3b45'; ctx.fill(); ctx.stroke();
@@ -662,31 +755,31 @@ function drawPan() {
   const it = G.item, P = PANS[SAVE.sel.pan];
   ctx.save(); ctx.translate(pan.x, pan.y); ctx.rotate(pan.ang);
   // handle
-  outline(); ctx.beginPath(); ctx.roundRect(-150, -9, 60, 14, 6); ctx.fillStyle = P.side; ctx.fill(); ctx.stroke();
-  ctx.beginPath(); ctx.roundRect(-260, -12, 120, 20, 10); ctx.fillStyle = P.handle; ctx.fill(); ctx.stroke();
+  outline(); ctx.beginPath(); ctx.roundRect(-150, -9, 60, 14, 6); ctx.fillStyle = pcol(P, 'side', -150, -90); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.roundRect(-260, -12, 120, 20, 10); ctx.fillStyle = pcol(P, 'handle', -260, -140); ctx.fill(); ctx.stroke();
   ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(-250, -8, 100, 4);
-  ell(-248, -2, 5, 5); ctx.fillStyle = P.side; ctx.fill();
-  disc(0, 0, 108, 30, 16, P.rim, P.side);
+  ell(-248, -2, 5, 5); ctx.fillStyle = P.rainbow ? '#fff' : P.side; ctx.fill();
+  disc(0, 0, 108, 30, 16, pcol(P, 'rim', -108, 108), pcol(P, 'side', -108, 108));
   ell(0, 2, 92, 23); ctx.fillStyle = P.inner; ctx.fill();
   ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 4; ctx.beginPath(); ctx.ellipse(0, 2, 80, 18, 0, Math.PI * 1.05, Math.PI * 1.45); ctx.stroke();
   ctx.fillStyle = 'rgba(255,220,120,.18)'; ell(20, 6, 40, 8); ctx.fill();
   if (it.state === 'pan' || it.state === 'fire') {
     ctx.save(); ctx.translate(0, -7 + Math.sin(G.time * 45) * .7);
-    drawFood(G.food.id, it.state === 'fire' ? 1 : cookP(G.cookT)); ctx.restore();
+    drawFoodR(G.food.id, it.state === 'fire' ? 1 : cookP(G.cookT)); ctx.restore();
   }
   ctx.restore();
-  if (it.state === 'drop') { ctx.save(); ctx.translate(it.x, it.y); drawFood(G.food.id, 0); ctx.restore(); }
+  if (it.state === 'drop') { ctx.save(); ctx.translate(it.x, it.y); drawFoodR(G.food.id, 0); ctx.restore(); }
 }
 function drawFlying() {
   const it = G.item;
   if (it.state === 'fly') {
     ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(Math.sin(it.rot) * .12); ctx.scale(1, Math.cos(it.rot) * .9 + (Math.cos(it.rot) < 0 ? -.1 : .1));
-    drawFood(G.food.id, cookP(G.cookT)); ctx.restore();
+    drawFoodR(G.food.id, cookP(G.cookT)); ctx.restore();
   } else if (it.state === 'slide') {
-    ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.tilt * it.dir * .35); drawFood(G.food.id, cookP(G.cookT)); ctx.restore();
+    ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.tilt * it.dir * .35); drawFoodR(G.food.id, cookP(G.cookT)); ctx.restore();
   } else if (it.state === 'miss') {
     const a = clamp(1 - (G.rt - .6) / .8, 0, 1);
-    ctx.save(); ctx.globalAlpha = a; ctx.translate(it.x, it.y - 2); ctx.scale(1.1, .75); drawFood(G.food.id, it.p); ctx.restore();
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(it.x, it.y - 2); ctx.scale(1.1, .75); drawFoodR(G.food.id, it.p); ctx.restore();
   }
 }
 function drawParticles() {
@@ -766,6 +859,15 @@ function drawHUD() {
   ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5;
   if (SFX.muted) { ctx.beginPath(); ctx.moveTo(mx + 6, my - 5); ctx.lineTo(mx + 13, my + 5); ctx.moveTo(mx + 13, my - 5); ctx.lineTo(mx + 6, my + 5); ctx.stroke(); }
   else { ctx.beginPath(); ctx.arc(mx + 2, my, 7, -.9, .9); ctx.stroke(); ctx.beginPath(); ctx.arc(mx + 2, my, 12, -.9, .9); ctx.stroke(); }
+  if (FS_OK) {   // fullscreen button
+    const fx = W - 85, fy = H - 26; outline(3);
+    ctx.beginPath(); ctx.roundRect(fx - 18, fy - 16, 36, 32, 8); ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.beginPath();
+    const d = isFs() ? 3 : 0, o = isFs() ? 4 : 9;   // arrows point outward normally, inward when fullscreen
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => { const cx = fx + sx * (o - d + 1), cy = fy + sy * (o - d + 1); ctx.moveTo(cx - sx * (isFs() ? -5 : 5), cy); ctx.lineTo(cx, cy); ctx.lineTo(cx, cy - sy * (isFs() ? -5 : 5)); });
+    ctx.stroke();
+  }
+  if (G.freeze > 0 && G.phase !== 'shop' && G.phase !== 'title') txt('TIDSFRYS', 24, 104, 20, '#9fe6ff', '#12304a', 'left');
   // hints
   if (G.hint && G.phase === 'cook' && G.stage >= 1) txt('Nå! Hold inne, og slipp for å flippe!', W / 2, 104, 18, '#fff', '#2a1a12');
   // banner
@@ -780,7 +882,7 @@ function drawHUD() {
 }
 function panel(x, y, w, h) { ctx.save(); outline(4); ctx.beginPath(); ctx.roundRect(x, y, w, h, 18); ctx.fillStyle = 'rgba(40,22,30,.82)'; ctx.fill(); ctx.stroke(); ctx.restore(); }
 function drawTitle() {
-  ctx.fillStyle = 'rgba(20,10,25,.35)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(20,10,25,.35)'; ctx.fillRect(-ox, -oy, LW, LH);
   ctx.save(); ctx.translate(W / 2, 100); ctx.rotate(Math.sin(G.time * 1.5) * .03);
   txt('HERMANS', 0, -42, 50, '#fff', '#3a1d10'); txt('BACON CHALLENGE', 0, 14, 76, '#ffd23f', '#3a1d10'); ctx.restore();
   txt('stek det  ·  flipp det  ·  stable det', W / 2, 186, 24, '#fff', '#2a1a12');
@@ -804,7 +906,7 @@ function drawBtn(label, x, y, w, h, col, size = 22) {
   txt(label, x + w / 2, y + h / 2 + 1, size, '#fff', '#2a1a12');
 }
 function drawShop() {
-  ctx.fillStyle = 'rgba(20,10,25,.62)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(20,10,25,.62)'; ctx.fillRect(-ox, -oy, LW, LH);
   txt('BUTIKK', W / 2, 38, 54, '#ffd23f', '#3a1d10');
   coinIcon(W - 120, 38, 16); txt(String(SAVE.coins), W - 96, 38, 34, '#fff', '#2a1a12', 'left');
   txt('Få 1 mynt for hver 500 poeng du scorer', W / 2, 80, 16, '#ffe9a8', '#2a1a12');
@@ -813,32 +915,32 @@ function drawShop() {
     const x = x0 + ci * (cw + gap);
     txt(title, x + cw / 2, 112, 20, '#fff', '#2a1a12');
     CATS[cat].forEach((it, i) => {
-      const y = 132 + i * 66, owned = SAVE.owned[cat].includes(i), eq = SAVE.sel[cat] === i, can = SAVE.coins >= it.cost;
-      outline(4); ctx.beginPath(); ctx.roundRect(x, y, cw, 58, 14);
+      const y = 130 + i * 58, owned = SAVE.owned[cat].includes(i), eq = SAVE.sel[cat] === i, can = SAVE.coins >= it.cost;
+      outline(4); ctx.beginPath(); ctx.roundRect(x, y, cw, 52, 14);
       ctx.fillStyle = eq ? '#2e8b57' : owned ? '#4a5a8a' : can ? '#c0792b' : '#5b4a52'; ctx.fill(); ctx.stroke();
-      if (eq) { ctx.strokeStyle = '#b8ffd0'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(x + 3, y + 3, cw - 6, 52, 11); ctx.stroke(); }
+      if (eq) { ctx.strokeStyle = '#b8ffd0'; ctx.lineWidth = 3; ctx.beginPath(); ctx.roundRect(x + 3, y + 3, cw - 6, 46, 11); ctx.stroke(); }
       // swatch
-      ctx.save(); ctx.translate(x + 10, y + 9); ctx.beginPath(); ctx.roundRect(0, 0, 40, 40, 8); ctx.clip();
-      if (cat === 'pan') { ctx.fillStyle = '#e8d9c0'; ctx.fillRect(0, 0, 40, 40); ell(20, 22, 17, 11); ctx.fillStyle = it.side; ctx.fill(); ell(20, 19, 17, 11); ctx.fillStyle = it.rim; ctx.fill(); ell(20, 20, 13, 8); ctx.fillStyle = it.inner; ctx.fill(); }
+      ctx.save(); ctx.translate(x + 10, y + 6); ctx.beginPath(); ctx.roundRect(0, 0, 40, 40, 8); ctx.clip();
+      if (cat === 'pan') { ctx.fillStyle = '#e8d9c0'; ctx.fillRect(0, 0, 40, 40); ell(20, 22, 17, 11); ctx.fillStyle = pcol(it, 'side', 3, 37); ctx.fill(); ell(20, 19, 17, 11); ctx.fillStyle = pcol(it, 'rim', 3, 37); ctx.fill(); ell(20, 20, 13, 8); ctx.fillStyle = it.inner; ctx.fill(); }
       else if (cat === 'bg') { ctx.fillStyle = it.wall; ctx.fillRect(0, 0, 40, 40); ctx.fillStyle = it.sky; ctx.fillRect(22, 6, 14, 12); ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(0, 26, 40, 14); }
       else { const g = ctx.createLinearGradient(0, 0, 0, 40); g.addColorStop(0, it.c1); g.addColorStop(1, it.c2); ctx.fillStyle = g; ctx.fillRect(0, 0, 40, 40);
         if (it.style === 'check') { ctx.fillStyle = '#d93a3a'; for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) if ((r + c) % 2) ctx.fillRect(c * 10, r * 10, 10, 10); }
         ctx.fillStyle = it.front; ctx.fillRect(0, 32, 40, 8); }
-      ctx.restore(); outline(3); ctx.beginPath(); ctx.roundRect(x + 10, y + 9, 40, 40, 8); ctx.stroke();
-      txt(it.name, x + 60, y + 21, 19, '#fff', '#2a1a12', 'left');
-      txt(it.desc, x + 60, y + 43, 13, '#f0e6d8', '#2a1a12', 'left');
-      if (eq) txt('PÅ', x + cw - 14, y + 29, 22, '#b8ffd0', '#14301f', 'right');
-      else if (owned) txt('BRUK', x + cw - 14, y + 29, 17, '#fff', '#1c2540', 'right');
-      else { txt(String(it.cost), x + cw - 40, y + 29, 24, '#fff', '#2a1a12', 'right'); coinIcon(x + cw - 24, y + 29, 12); }
-      addBtn('item', x, y, cw, 58, { cat, i });
+      ctx.restore(); outline(3); ctx.beginPath(); ctx.roundRect(x + 10, y + 6, 40, 40, 8); ctx.stroke();
+      txt(it.name, x + 60, y + 17, 19, '#fff', '#2a1a12', 'left');
+      txt(it.desc, x + 60, y + 37, it.desc.length > 22 ? 11 : 13, '#f0e6d8', '#2a1a12', 'left');
+      if (eq) txt('PÅ', x + cw - 14, y + 26, 22, '#b8ffd0', '#14301f', 'right');
+      else if (owned) txt('BRUK', x + cw - 14, y + 26, 17, '#fff', '#1c2540', 'right');
+      else { txt(String(it.cost), x + cw - 40, y + 26, it.cost > 99 ? 20 : 24, '#fff', '#2a1a12', 'right'); coinIcon(x + cw - 24, y + 26, 12); }
+      addBtn('item', x, y, cw, 52, { cat, i });
     });
   });
-  drawBtn('TILBAKE', W / 2 - 80, 410, 160, 46, '#c0392b', 24); addBtn('back', W / 2 - 80, 410, 160, 46);
-  if (G.msgT > 0) txt(G.msg, W / 2, 484, 26, '#ffd23f', '#2a1a12');
-  else txt('Trykk på en ting for å kjøpe eller bruke den  ·  valgene lagres i nettleseren', W / 2, 484, 15, '#d9cfe0', '#2a1a12');
+  drawBtn('TILBAKE', W / 2 - 80, 436, 160, 44, '#c0392b', 24); addBtn('back', W / 2 - 80, 436, 160, 44);
+  if (G.msgT > 0) txt(G.msg, W / 2, 500, 26, '#ffd23f', '#2a1a12');
+  else txt('Trykk på en ting for å kjøpe eller bruke den  ·  valgene lagres i nettleseren', W / 2, 500, 15, '#d9cfe0', '#2a1a12');
 }
 function drawOver() {
-  ctx.fillStyle = 'rgba(20,10,25,.6)'; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(20,10,25,.6)'; ctx.fillRect(-ox, -oy, LW, LH);
   txt('SLUTT!', W / 2, 140, 84, '#ff6b6b', '#3a1d10');
   panel(300, 200, 360, 170);
   txt('POENG', W / 2, 232, 18, '#ffe9a8'); txt(String(G.score), W / 2, 276, 56, '#fff');
@@ -857,6 +959,12 @@ function draw() {
   drawPan(); drawFlames(); drawFlying(); drawParticles();
   if (G.phase === 'charge') drawAim();
   ctx.restore();
+  if (G.frzFade > .01) {
+    const a = G.frzFade;
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = 'rgba(120,200,255,.14)'; ctx.fillRect(-ox, -oy, LW, LH);
+    const rg = ctx.createRadialGradient(W / 2, H / 2, 200, W / 2, H / 2, 580); rg.addColorStop(0, 'rgba(160,220,255,0)'); rg.addColorStop(1, 'rgba(80,160,255,.6)');
+    ctx.fillStyle = rg; ctx.fillRect(-ox, -oy, LW, LH); ctx.restore();
+  }
   btns = [];
   drawHUD();
   if (G.phase === 'shop') drawShop();
@@ -867,7 +975,16 @@ function draw() {
 let last = performance.now();
 function frame(t) {
   const dt = Math.min(.05, (t - last) / 1000); last = t;
-  update(dt); draw(); requestAnimationFrame(frame);
+  let sdt = dt;
+  if (G.freeze > 0) {
+    if (G.phase !== 'charge') { G.freeze = 0; SFX.unfreeze(); }   // only lasts while the button is held
+    else {
+      sdt = dt * FREEZE_SLOW;
+      if (Math.random() < dt * 22) spawn({ x: rnd(0, W), y: -10, vx: rnd(-20, 20), vy: rnd(30, 70), life: rnd(3, 5), size: rnd(2, 4.5), col: '#e6f6ff' });
+    }
+  }
+  G.frzFade += ((G.freeze > 0 ? 1 : 0) - G.frzFade) * Math.min(1, dt * 8);
+  update(sdt); draw(); requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 window.__G = () => G; window.__S = () => SAVE; // debugging hooks
