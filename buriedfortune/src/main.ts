@@ -1,4 +1,5 @@
-import '@fontsource-variable/archivo/wdth.css';
+import '@fontsource/rye';
+import '@fontsource-variable/rokkitt';
 import './ui/style.css';
 import { Game } from './game/Game';
 

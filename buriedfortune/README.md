@@ -42,7 +42,7 @@ tests/        unit tests and a headless bot that plays every location
 - **Detection.** `response()` combines sideways distance, depth, size, conductivity and mineralisation. `sense()` picks the strongest target and adds the detector's own noise, position error, target-ID error and false signals.
 - **Treasure.** Each site rolls hidden hot spots, then rarity, then an item weighted by the site's history. The seed makes it reproducible. A find has no mesh until soil is cleared from it, so nothing can be spotted early.
 - **Look.** A long-lens perspective camera, a raking sun with a 4096 shadow map, and light from the sky of each site. `PostFX.ts` adds ambient occlusion, a tilted plane of focus lying on the cut face, bloom and tone mapping. `Surfaces.ts` bakes the soil, stone, wood and brick detail on start-up, so there are no image files.
-- **Interface.** One typeface (Archivo, in several widths), white plates, black text, and red for the main action. Colours are variables at the top of `style.css`. Keep on-screen text short and factual.
+- **Interface.** Rye for headings, Rokkitt for text and numbers, white plates, black text, and red for the main action. Colours are variables at the top of `style.css`. Keep on-screen text short and factual.
 - **Performance.** Instanced plants and grass, pooled particles, one shadow-casting light, merged models. It aims for 60 FPS: below that, resolution drops in small steps, then the heavier effects switch off.
 - **Sound.** Effects are modelled on the real thing: noise grains for soil, ringing modes for metal, stone and wood, plucked strings in A major (the key of the music) for finds. Loudness is the first argument of `out()` in each method.
 
