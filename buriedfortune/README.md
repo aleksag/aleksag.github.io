@@ -6,7 +6,7 @@ A 2.5D treasure-hunting and business game for the browser. Sweep a metal detecto
 npm install
 npm run dev      # play at the printed address
 npm test         # simulation, economy and balance tests
-npm run build    # typecheck and production build into dist/
+npm run build    # typecheck and production build into index.html and assets/, which GitHub Pages serves
 ```
 
 ## Controls
