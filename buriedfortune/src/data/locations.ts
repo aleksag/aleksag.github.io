@@ -1,4 +1,6 @@
 import type { LocationDef } from '../core/types';
+import { CREEK } from './panning';
+import { HOLLOW } from './story';
 
 export const LOCATIONS: LocationDef[] = [
   {
@@ -103,4 +105,6 @@ export const LOCATIONS: LocationDef[] = [
   },
 ];
 
-export const locationById = (id: string) => LOCATIONS.find((l) => l.id === id) ?? LOCATIONS[0];
+/** Everywhere the truck can go: the detecting sites, and the river claim in its place by price. */
+export const SITES: LocationDef[] = [...LOCATIONS, CREEK].sort((a, b) => a.permit - b.permit);
+export const locationById = (id: string) => SITES.find((l) => l.id === id) ?? (id === HOLLOW.id ? HOLLOW : undefined) ?? LOCATIONS[0];

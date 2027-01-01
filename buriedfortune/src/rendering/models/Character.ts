@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { clamp, damp, lerp } from '../../core/rng';
-import type { DetectorDef, DiggerDef } from '../../core/types';
+import type { DetectorDef, DiggerDef, PanDef } from '../../core/types';
 import { box, build, cyl, joint, lathe, lock, mesh, orient, part, puff, ribbon, slab, span, sphere, stretch, torus, tube, warp } from '../geo';
-import { buildCoil, buildDigger, buildHandle, buildShaft } from './equipment';
+import { buildCoil, buildDigger, buildHandle, buildPan, buildShaft } from './equipment';
 
 export interface Pose {
   x: number; y: number; vx: number; facing: number; climbing: boolean;
@@ -11,6 +11,8 @@ export interface Pose {
   coil: THREE.Vector3; sweeping: boolean; signal: number;
   /** World position of the bite, and 0..1 progress of the current stroke. */
   dig: THREE.Vector3 | null; stroke: number; cheer: number;
+  /** What the gold pan is doing, on river trips. `swirl` is the angle of the swirling hands. */
+  pan?: 'carry' | 'scoop' | 'wash'; swirl?: number;
 }
 
 const SKIN = 0xe6ae86, BLUSH = new THREE.Color(0xd9705a), COAT = 0xcf9334, COAT_D = 0xa8701f, LINING = 0x7c5520, TROUSER = 0x4d5b56, BOOT = 0x5a3822, SOLE = 0x261a13, HAT = 0x9a6a3c, SCARF = 0xb8372a, CREAM = 0xf0e2c4, LEATHER = 0x5a3a25, GLOVE = 0xa8763f, BRASS = 0xe8c558, HAIR = 0x6b3d22, INK = 0x241a17;
@@ -108,9 +110,9 @@ const crease = (g: THREE.BufferGeometry, amount: number, rate: number) => warp(g
 const ARM = 0.27, LEG = 0.275;
 const patch = (y: number, z: number, w: number, h: number) => [part(sphere(1, 12, 10), 0x7a5230, { at: [0, y, z], scale: [w, h, 0.022], surf: 'leather' }), ...Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * 6.283; return part(sphere(0.006), 0xd9b27a, { at: [Math.cos(a) * w * 0.84, y + Math.sin(a) * h * 0.84, z + 0.012], surf: 'cloth' }); })];
 const upperArm = () => build([part(crease(lathe([[0, -0.06], [0.06, -0.05], [0.096, 0], [0.1, 0.07], [0.09, 0.17], [0.092, 0.25], [0.07, 0.3], [0, 0.315]], 24), 0.035, 60), COAT, { surf: 'cloth' }), part(torus(0.099, 0.006, 6, 12), COAT_D, { at: [0, 0.03, 0], rot: [1.57, 0, 0], surf: 'cloth' }), ...patch(0.262, 0.082, 0.05, 0.062)]);
-const foreArm = () => build([part(crease(lathe([[0, -0.05], [0.07, -0.035], [0.09, 0.02], [0.082, 0.12], [0.08, 0.2], [0.06, 0.24]], 24), 0.035, 70), COAT, { surf: 'cloth' }), part(lathe([[0.078, 0.165], [0.094, 0.17], [0.098, 0.235], [0.09, 0.243], [0.06, 0.24]], 24, false), COAT_D, { surf: 'cloth' }), part(cyl(0.013, 0.013, 0.012, 8), BRASS, { at: [0, 0.205, 0.1], rot: [1.57, 0, 0], surf: 'metal' })]);
+export const foreArm = () => build([part(crease(lathe([[0, -0.05], [0.07, -0.035], [0.09, 0.02], [0.082, 0.12], [0.08, 0.2], [0.06, 0.24]], 24), 0.035, 70), COAT, { surf: 'cloth' }), part(lathe([[0.078, 0.165], [0.094, 0.17], [0.098, 0.235], [0.09, 0.243], [0.06, 0.24]], 24, false), COAT_D, { surf: 'cloth' }), part(cyl(0.013, 0.013, 0.012, 8), BRASS, { at: [0, 0.205, 0.1], rot: [1.57, 0, 0], surf: 'metal' })]);
 /** Gloved fist closed around +y, with the wrist on the -z side. */
-const fist = (s: number) => build([
+export const fist = (s: number) => build([
   part(puff(0.105, 0.125, 0.085, 0.42), GLOVE, { at: [0, 0, -0.045], surf: 'leather' }), part(lathe([[0.05, 0], [0.056, 0.03], [0.076, 0.085], [0.07, 0.09], [0.04, 0.03]], 20), GLOVE, { at: [0, 0, -0.06], rot: [-1.57, 0, 0], surf: 'leather' }), part(torus(0.058, 0.008, 8, 12), LEATHER, { at: [0, 0, -0.09], surf: 'leather' }),
   ...[-0.046, -0.0155, 0.0155, 0.046].map((y, i) => part(tube([[s * -0.05, y, -0.035], [s * -0.058, y, 0.015], [s * -0.03, y, 0.047], [s * 0.02, y, 0.048], [s * 0.042, y * 0.95, 0.018 - (i === 3 ? 0.008 : 0)]], 0.0185 - Math.abs(i - 1.3) * 0.0012, 12, false, 9), GLOVE, { surf: 'leather' })),
   ...[-0.046, -0.0155, 0.0155, 0.046].map((y) => part(sphere(0.0185), GLOVE, { at: [s * 0.042, y * 0.95, 0.016], surf: 'leather' })),
@@ -167,6 +169,7 @@ export class Character {
   private screw: THREE.Object3D | null = null;
   private walk = 0; private yaw = 0; private swing = 0; private t = 0; private digSide = 1; private blink = 2;
   private digDef: DiggerDef | null = null;
+  private pan: THREE.Mesh | null = null; private crouch = 0;
 
   constructor() {
     this.torso.add(mesh(coat()));
@@ -198,6 +201,8 @@ export class Character {
     this.digDef = d; this.digger.clear(); this.digger.add(group); this.screw = screw;
   }
 
+  setPan(d: PanDef) { this.pan = mesh(buildPan(d)); this.pan.scale.setScalar(d.tier === 3 ? 0.27 : 0.23); this.group.add(this.pan); }
+
   update(dt: number, p: Pose) {
     this.t += dt;
     const g = this.group; g.position.set(p.x, p.y, -1.15);
@@ -212,9 +217,11 @@ export class Character {
     // Stroke curve: wind up, then plunge.
     const plunge = stroke < 0.45 ? 1 - stroke / 0.45 : (stroke - 0.45) / 0.55;
     const bob = Math.abs(Math.sin(this.walk)) * 0.05 * this.swing + Math.sin(this.t * 2.2) * 0.008;
-    const lean = digging ? 0.3 + plunge * 0.24 : this.swing * 0.12 + (p.climbing ? 0.35 : 0);
+    this.crouch = damp(this.crouch, p.pan === 'scoop' || p.pan === 'wash' ? 1 : 0, 8, dt);
+    const drop = this.crouch * 0.24;
+    const lean = drop * 1.3 + (digging ? 0.3 + plunge * 0.24 : this.swing * 0.12 + (p.climbing ? 0.35 : 0));
     const hop = p.cheer > 0 ? Math.abs(Math.sin(p.cheer * 9)) * 0.22 : 0;
-    this.torso.position.y = 0.66 + bob + hop - (digging ? 0.05 + plunge * 0.07 : 0);
+    this.torso.position.y = 0.66 + bob + hop - (digging ? 0.05 + plunge * 0.07 : 0) - drop;
     this.torso.rotation.set(lean, this.yaw, 0, 'YXZ');
     this.head.rotation.set(digging ? 0.15 : p.sweeping ? 0.28 : -lean * 0.6, p.sweeping ? Math.sin(this.t * 4.2) * 0.18 : -this.yaw * 0.25, Math.sin(this.t * 1.1) * 0.03);
 
@@ -226,8 +233,8 @@ export class Character {
     this.legs.forEach(({ thigh, shin, boot }, i) => {
       const side = i ? 0.12 : -0.12, ph = this.walk + i * Math.PI;
       const step = Math.sin(ph) * 0.3 * this.swing, lift = Math.max(0, Math.cos(ph)) * (p.climbing ? 0.3 : 0.15) * this.swing;
-      const stance = digging ? (i ? 0.17 : -0.12) : 0;
-      const foot = local(side, lift + hop, step + stance), hip = local(side * 0.8, 0.7 + bob + hop, 0);
+      const stance = digging ? (i ? 0.17 : -0.12) : (i ? 0.1 : -0.1) * this.crouch;
+      const foot = local(side, lift + hop, step + stance), hip = local(side * 0.8, 0.7 + bob + hop - drop, -drop * 0.25);
       boot.position.copy(foot); boot.rotation.set(-lift * 1.2, this.yaw, 0, 'YXZ');
       const ankle = foot.clone().add(v().set(0, 0.19, 0)); joint(hip, ankle, LEG, front, knee); span(thigh, hip, knee, front, LEG); span(shin, knee, ankle, front, LEG);
     });
@@ -267,13 +274,23 @@ export class Character {
       // Arms cannot stretch forever; let go gracefully if the bite is far away.
       for (const [h, i] of [[h0, 0], [h1, 1]] as const) { const sh = shoulder(i), off = h.clone().sub(sh); if (off.length() > 0.95) h.copy(sh).addScaledVector(off.normalize(), 0.95); }
     }
-    if (p.cheer > 0) { h0 = local(-0.4, 1.75 + hop, 0.05); h1 = local(0.4, 1.75 + hop, 0.05); }
+    if (this.pan && p.pan) {
+      const { pan } = this, r = pan.scale.x, a = p.swirl ?? 0;
+      if (p.pan === 'wash') {
+        pan.position.copy(local(Math.cos(a) * 0.03, 0.42, 0.44 + Math.sin(a) * 0.03)); pan.rotation.set(0.12, this.yaw, 0, 'YXZ');
+        const mid = pan.position.clone().add(v().set(0, r * 0.3, 0)); h0 = mid.clone().add(local(-r, 0, -0.02)); h1 = mid.add(local(r, 0, -0.02)); hold[0] = local(0.3, 0, 1); hold[1] = local(-0.3, 0, 1);
+      } else {
+        const low = p.pan === 'scoop'; h0 = low ? local(-0.36, 0.2, 0.22) : local(-0.36, 0.66 + bob, 0.06 + Math.sin(this.walk) * 0.14 * this.swing);
+        pan.position.copy(h0).add(low ? local(-0.02, -0.08, r) : local(-0.03, -r, 0.02)); pan.rotation.set(low ? 0.1 : 0, this.yaw, low ? 0 : 1.45, 'YXZ'); hold[0] = low ? local(1, 0, 0) : local(0, 0, 1);
+      }
+    }
+    if (p.cheer > 0 && p.pan !== 'wash') { h0 = local(-0.4, 1.75 + hop, 0.05); h1 = local(0.4, 1.75 + hop, 0.05); }
     const elbow = v(), wrist = v();
     [h0, h1].forEach((h, i) => {
       const { upper, fore, hand } = this.arms[i], sh = shoulder(i), out = local(i ? 0.75 : -0.75, -0.75, -0.55);
       wrist.copy(h).addScaledVector(v().subVectors(h, sh).normalize(), -0.1); joint(sh, wrist, ARM, out, elbow);
       span(upper, sh, elbow, out, ARM); span(fore, elbow, wrist, out, ARM);
-      const reach = v().subVectors(h, elbow).normalize(), grip = p.cheer > 0 ? front : hold[i];
+      const reach = v().subVectors(h, elbow).normalize(), grip = p.cheer > 0 && p.pan !== 'wash' ? front : hold[i];
       hand.position.copy(h); orient(hand, grip, reach);
     });
   }

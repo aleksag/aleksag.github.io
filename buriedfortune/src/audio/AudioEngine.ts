@@ -20,7 +20,7 @@ export class AudioEngine {
 
   /** Browsers only allow audio after a gesture; safe to call repeatedly. */
   unlock() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); if (this.track?.paused) this.playTrack(); return; }
+    if (this.ctx) { if (this.ctx.state !== 'running') void this.ctx.resume(); if (this.track?.paused) this.playTrack(); return; }
     let ctx: AudioContext;
     try { ctx = new AudioContext(); } catch { return; }
     this.ctx = ctx;
@@ -57,6 +57,15 @@ export class AudioEngine {
   deny() { this.foley?.deny(); }
   truck() { this.foley?.truck(); }
   arrive() { this.foley?.arrive(); }
+  wade() { this.foley?.wade(); }
+  scoop() { this.foley?.scoop(); }
+  splash(k: number) { this.foley?.splash(k); }
+  gold(grams: number) { this.foley?.gold(grams); }
+  /** A knock on the pan's rim. */
+  knock() { this.foley?.knock(); }
+  lost(grams: number) { this.foley?.lost(grams); }
+  /** Gravel going round in the pan, and water leaving it. Both 0..1; zeros stop the sound. */
+  setPan(swirl: number, flow: number) { this.foley?.setPan(swirl, flow); }
 
   // --- Ambience and music ------------------------------------------------------
   setAmbience(a: Ambience) {
@@ -87,7 +96,7 @@ export class AudioEngine {
     if (this.chirp > 0 || !this.foley) return;
     this.chirp = 2.5 + Math.random() * 6;
     if (this.night > 0.4) { this.chirp = 1.3 + Math.random(); this.foley.cricket(); }
-    else if (this.ambience === 'birds' || this.ambience === 'forest' || this.ambience === 'town') this.foley.bird();
+    else if (this.ambience === 'birds' || this.ambience === 'forest' || this.ambience === 'river' || this.ambience === 'town') this.foley.bird();
     else if (this.ambience === 'waves') { this.chirp += 5; this.foley.gull(); }
   }
 }

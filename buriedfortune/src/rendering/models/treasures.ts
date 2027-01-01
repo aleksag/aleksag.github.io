@@ -150,6 +150,19 @@ export function createTreasureModel(def: TreasureDef, condition = 1, env: THREE.
       add(torus(0.07, 0.022, 6, 12), M, [0.0, -0.36, 0.02]); add(sphere(0.4, 18, 14), M, [0, -0.72, 0.0], [0, 0, 0], [0.92, 1.05, 0.28]); add(beaded(0.37, 0.034, 32), M, [0, -0.72, 0.07], [0, 0, 0], [0.95, 1.06, 1]); add(torus(0.25, 0.018, 6, 24), M, [0, -0.72, 0.1], [0, 0, 0], [0.95, 1.06, 1]);
       add(ico(0.15), mat(0xd4456a, 0.1, 0.1), [0, -0.72, 0.13], [0.3, 0.2, 0], [1, 1.25, 0.7]); for (let i = 0; i < 8; i++) add(sphere(0.028, 8, 6), M, [Math.sin(i * 0.7854) * 0.19, -0.72 + Math.cos(i * 0.7854) * 0.21, 0.13]); add(sphere(0.07, 12, 10), M, [0, -1.18, 0.0]); add(sphere(0.045, 10, 8), M, [0, -1.27, 0]);
     } break;
+    case 'tooth': {
+      // A hollow crown: four cusps on top, pinched at the neck.
+      add(warp(new THREE.SphereGeometry(0.8, 64, 48), (p) => { const x = p.x, z = p.z, top = Math.max(0, p.y); p.x = Math.sign(x) * Math.abs(x) ** 0.8 * 0.95; p.z = Math.sign(z) * Math.abs(z) ** 0.8 * 0.85; if (top) p.y = Math.min(p.y, 0.42 + 0.22 * Math.abs(Math.sin(x * 3.6) * Math.sin(z * 3.9)) - 0.08 * Math.exp(-(x * x + z * z) * 9)); else { const k = 1 + p.y * 0.32; p.x *= k; p.z *= k; p.y = Math.max(p.y, -0.62) + Math.sin(Math.atan2(z, x) * 4) * 0.05; } }), M, [0, 0.05, 0], [0.35, 0.4, 0]);
+      add(warp(new THREE.TorusGeometry(0.5, 0.05, 8, 48), (p) => { p.y *= 0.9; p.z += Math.sin(Math.atan2(p.y, p.x) * 4) * 0.05; }), M, [0, -0.52, 0.2], [1.92, 0, 0.4]);
+    } break;
+    case 'leafgold': {
+      const leaf = (at: number[], rot: number, len: number, depth: number) => {
+        add(slab([[0, 0], [0.055 * len, 0.3 * len], [0.03 * len, 0.8 * len], [0, len], [-0.03 * len, 0.8 * len], [-0.055 * len, 0.3 * len]], 0.05, 0.012), M, at, [0, at[2] * 2, rot]);
+        if (depth) for (let i = 1; i < 7; i++) for (const s of [-1, 1]) { const u = i / 7.5, x = at[0] - Math.sin(rot) * len * u, y = at[1] + Math.cos(rot) * len * u; leaf([x, y, at[2] + s * 0.03 + i * 0.008], rot + s * 0.95, len * (0.46 - u * 0.3), depth - 1); }
+      };
+      leaf([0.1, -0.95, 0], 0.12, 1.9, 2); leaf([0, -0.6, 0.12], 0.85, 1.1, 1); leaf([0.05, -0.7, -0.1], -0.7, 1.2, 1);
+      add(lump(0.26, 2.7), M, [0.08, -0.82, 0.02], [0, 0, 0], [1.3, 0.8, 0.9]); add(ico(0.2, 0), mat(0xe9e4da, 0, 0.3), [-0.16, -0.82, 0.12]);
+    } break;
     case 'nugget': add(lump(0.78, 1.3), M, [0, 0, 0], [0.4, 0.3, 0], [1.1, 0.75, 0.8]); add(lump(0.46, 4.1), M, [0.5, 0.2, 0.1]); add(lump(0.4, 2.2), M, [-0.5, -0.12, 0.2]); if (def.metal === 'gold') add(ico(0.2, 0), mat(0xe9e4da, 0, 0.3), [0.2, 0.42, 0.34]); break;
     case 'brooch': {
       add(warp(new THREE.TorusGeometry(0.7, 0.15, 14, 90, 5.2), (p) => { const a = Math.atan2(p.y, p.x), r = Math.hypot(p.x, p.y), k = 0.9 + 0.1 * Math.cos(a * 36), q = 0.7 + (r - 0.7) * k; p.x *= q / r; p.y *= q / r; p.z *= k; }), M, [0, 0, 0], [0, 0, -1]);
@@ -252,6 +265,44 @@ export function createTreasureModel(def: TreasureDef, condition = 1, env: THREE.
       const moon = new THREE.Shape(); moon.absarc(0, 0, 0.32, -1.9, 1.9, false); moon.absarc(0.17 * -1, 0, 0.3, 1.45, -1.45, true); add(slab(moon, 0.03, 0.006), gold, [0.4, 0.12, 0.065], [0, 0, 0.35]);
       const arc = (r: number, a0: number, a1: number, y = 0): [number, number, number][] => Array.from({ length: 14 }, (_, i) => { const a = a0 + ((a1 - a0) * i) / 13; return [Math.cos(a) * r, y + Math.sin(a) * r, 0.06]; }); for (const s of [-1, 1]) add(ribbon(arc(0.79, s > 0 ? -0.6 : 2.54, s > 0 ? 0.6 : 3.74), 0.075, 0.03, [0, 0, 1], 24), gold); for (let i = 0; i < 3; i++) add(tube(arc(0.42 - i * 0.07, 3.6, 5.8, -0.28), 0.016, 20, false, 6), gold);
       const stars = [[0.05, 0.62], [-0.2, 0.55], [0.3, 0.6], [0.02, 0.4], [-0.02, -0.12], [0.12, 0.05], [-0.5, 0.5], [0.55, -0.3], [-0.55, -0.35], [0.1, 0.24], [0.04, 0.32], [0.14, 0.34], [0.09, 0.42], [-0.05, 0.72], [0.45, 0.62]]; for (const [x, y] of stars) add(sphere(0.032, 10, 8), gold, [x, y, 0.055], [0, 0, 0], [1, 1, 0.6]);
+    } break;
+    case 'bottle': {
+      const glass = mat(0x3f7a4c, 0.15, 0.24), wax = mat(0x8e2a22, 0, 0.6), paper = mat(0xeadbb4, 0, 0.9);
+      add(lathe([[0, -0.95], [0.4, -0.95], [0.47, -0.88], [0.48, 0.12], [0.42, 0.36], [0.2, 0.58], [0.16, 0.68], [0.16, 0.92], [0.2, 0.94], [0.2, 1.02], [0, 1.02]], 48), glass, [0, 0, 0], [0, 0, 0.12]);
+      add(lathe([[0, 0], [0.21, 0], [0.22, 0.1], [0.17, 0.2], [0, 0.22]], 24), wax, [-0.115, 0.95, 0], [0, 0, 0.12]); for (const [x, l] of [[-0.28, 0.2], [-0.02, 0.32], [0.08, 0.16]]) add(puff(0.07, l, 0.07, 0.45), wax, [x, 0.95 - l / 2, 0.16]);
+      // A paper label with the seal of the claims office.
+      add(warp(new THREE.CylinderGeometry(0.495, 0.495, 0.62, 28, 1, true, -0.85, 1.7), () => {}), paper, [0.035, -0.32, 0], [0, 0, 0.12]); for (let i = 0; i < 4; i++) add(box(0.34 - (i % 2) * 0.1, 0.022, 0.02), dark, [0.02, -0.18 - i * 0.09, 0.492], [0, 0, 0.12]);
+    } break;
+    case 'slate': {
+      const stone = mat(0x3e464c, 0.05, 0.75), frame = mat(0x9b6a3e, 0, 0.8), chalk = mat(0xd9dedd, 0, 0.9);
+      add(box(1.5, 1.1, 0.07), stone); for (const s of [-1, 1]) { add(box(1.76, 0.14, 0.12), frame, [0, s * 0.6, 0]); add(box(0.14, 1.3, 0.12), frame, [s * 0.81, 0, 0]); for (const t of [-1, 1]) add(cyl(0.03, 0.03, 0.13, 10), M, [s * 0.81, t * 0.6, 0.01], [1.57, 0, 0]); }
+      add(tube([[-0.58, 0.32, 0.045], [-0.1, 0.04, 0.045], [0.55, -0.34, 0.045]], 0.014, 20), chalk); for (const [x, y] of [[-0.58, 0.32], [0.55, -0.34]]) add(torus(0.07, 0.014, 6, 16), chalk, [x, y, 0.045]);
+      for (let i = 0; i < 3; i++) add(box(0.5 - i * 0.09, 0.02, 0.012), chalk, [0.36, 0.34 - i * 0.11, 0.042]); for (const r of [0, 0.785]) add(box(0.2, 0.018, 0.012), chalk, [0.0, -0.02, 0.05], [0, 0, r]);
+    } break;
+    case 'plumb': {
+      add(lathe([[0, -1.05], [0.03, -1.0], [0.34, -0.1], [0.4, 0.12], [0.4, 0.26], [0.33, 0.3], [0.33, 0.35], [0.4, 0.39], [0.38, 0.5], [0.2, 0.6], [0.12, 0.66], [0.14, 0.76], [0, 0.78]], 56)); add(new THREE.ConeGeometry(0.075, 0.26, 20), mat(0x8d9194), [0, -0.99, 0], [3.14, 0, 0]);
+      add(beaded(0.4, 0.028, 44), M, [0, 0.2, 0], [1.57, 0, 0]); for (let i = 0; i < 26; i++) add(box(0.02, 0.07 + (i % 3) * 0.03, 0.012), dark, [Math.sin(i * 0.2417) * 0.401, 0.06, Math.cos(i * 0.2417) * 0.401], [0, i * 0.2417, 0]);
+      add(torus(0.09, 0.024, 8, 18), M, [0, 0.86, 0]); add(tube([[0, 0.93, 0], [0.2, 1.05, 0.05], [0.5, 0.8, 0.12], [0.62, 0.35, 0.1], [0.5, 0.0, 0.2]], 0.03, 40), mat(0xc9a56a, 0, 0.9));
+    } break;
+    case 'horn': {
+      const horn = mat(0xd8c29a, 0, 0.5), tip = mat(0x4a372a, 0, 0.5), path = new THREE.CatmullRomCurve3([[-0.85, 0.45, 0], [-0.45, -0.1, 0.05], [0.1, -0.35, 0.08], [0.6, -0.15, 0.05], [0.92, 0.4, 0]].map((v) => new THREE.Vector3(...(v as [number, number, number])))), n = 40;
+      for (let i = 0; i < n; i++) { const a = path.getPoint(i / n), b = path.getPoint((i + 1) / n), r = (u: number) => 0.33 * (1 - u) ** 0.8 + 0.045, d = b.clone().sub(a), e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())); add(new THREE.CylinderGeometry(r((i + 1) / n), r(i / n), d.length() * 1.08, 28), i > 30 ? tip : horn, [(a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2], [e.x, e.y, e.z]); }
+      for (const [u, r] of [[0.01, 0.38], [0.16, 0.33], [0.72, 0.17]]) { const p = path.getPoint(u), t = path.getTangent(u); add(torus(r, 0.035, 8, 28), gold, [p.x, p.y, p.z], [0, 1.57, 0]).quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), t); }
+      add(tube([[-0.8, 0.8, 0], [-0.2, 0.75, 0.1], [0.4, 0.6, 0.1], [0.55, 0.05, 0.05]], 0.03, 30), mat(0x5a3a28, 0, 0.8));
+    } break;
+    case 'tinderbox': {
+      add(lathe([[0, -0.3], [0.8, -0.3], [0.84, -0.26], [0.84, 0.16], [0.8, 0.2], [0, 0.2]], 52, false), M, [0, -0.3, 0]); const lid = [-0.95, 0, 0]; add(lathe([[0, 0], [0.87, 0], [0.89, 0.04], [0.89, 0.14], [0.84, 0.18], [0, 0.2]], 52, false), M, [0, 0.42, -0.62], lid); add(beaded(0.7, 0.026, 60), M, [0, 0.52, -0.5], [0.62, 0, 0]);
+      add(cyl(0.76, 0.76, 0.04, 40), mat(0x2a211a, 0, 0.95), [0, -0.1, 0]); add(lump(0.24, 3.1), mat(0x4a4540, 0.1, 0.4), [-0.3, 0.02, 0.2]); add(tube([[0.1, 0.0, 0.42], [0.42, 0.02, 0.38], [0.5, 0.04, 0.1], [0.3, 0.03, -0.05], [0.12, 0.02, 0.1]], 0.05, 40), mat(0x8d9194, 0.85, 0.35)); for (let i = 0; i < 9; i++) add(lump(0.12, i + 1), mat(0x8c7a5c, 0, 0.95), [-0.1 + Math.sin(i * 2.4) * 0.35, -0.03, -0.25 + Math.cos(i * 2.4) * 0.15]);
+    } break;
+    case 'reserve': {
+      const iron = mat(0x3d4347, 0.85, 0.45), inside = mat(0x17130f, 0, 0.95), edge = mat(0x6c757a, 0.85, 0.35), paper = mat(0xeadbb4, 0, 0.9);
+      add(box(2.1, 0.86, 1.3), iron, [0, -0.45, 0]); add(box(1.9, 0.06, 1.1), inside, [0, 0.0, 0]); for (const s of [-1, 1]) { add(box(2.16, 0.14, 0.08), edge, [0, 0.0, s * 0.64]); add(box(0.08, 0.14, 1.3), edge, [s * 1.05, 0.0, 0]); for (const x of [-0.98, 0.98]) add(box(0.14, 0.88, 0.05), edge, [x, -0.45, s * 0.66]); add(torus(0.17, 0.035, 8, 18), edge, [s * 1.1, -0.35, 0], [0, 1.57, 0]); }
+      for (const x of [-0.98, 0, 0.98]) for (let i = 0; i < 4; i++) add(sphere(0.035, 8, 6), mat(0x9aa2a6), [x + (x ? 0 : 0.18), -0.78 + i * 0.22, 0.69]); add(box(2.1, 1.25, 0.12), iron, [0, 0.66, -0.78], [-0.22, 0, 0]); for (const s of [-1, 1]) add(box(1.9, 0.09, 0.05), edge, [0, 0.66 + s * 0.5, -0.7 - s * 0.11], [-0.22, 0, 0]);
+      add(puff(0.36, 0.42, 0.07, 0.3), gold, [0, -0.34, 0.68]); add(cyl(0.05, 0.05, 0.04, 14), dark, [0, -0.29, 0.72], [1.57, 0, 0]); add(box(0.04, 0.13, 0.04), dark, [0, -0.38, 0.715]);
+      const bar = (x: number, y: number, z: number, r = 0) => { add(warp(new THREE.BoxGeometry(0.54, 0.17, 0.25, 4, 2, 2), (p) => { const k = 1 - (p.y + 0.085) * 1.2; p.x *= 0.5 + k * 0.5; p.z *= k; }), gold, [x, y, z], [0, r, 0]); };
+      for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) bar(-0.62 + i * 0.56, 0.12, -0.32 + k * 0.28); for (let i = 0; i < 2; i++) for (let k = 0; k < 2; k++) bar(-0.42 + i * 0.56, 0.3, -0.2 + k * 0.29, 0.1 * (i - k)); bar(-0.14, 0.48, -0.06, 0.5);
+      for (let i = 0; i < 54; i++) { const a = i * 2.4, r = Math.sqrt((i + 0.5) / 54); add(cyl(0.1, 0.1, 0.026, 18), i % 6 ? gold : mat(0xd8dde0), [0.72 + Math.cos(a) * r * 0.27, 0.08 + 0.3 * (1 - r * r) + (i % 3) * 0.012, 0.18 + Math.sin(a) * r * 0.4], [0.5 * Math.sin(i * 3), 0, 0.5 * Math.cos(i * 2)]); }
+      for (let i = 0; i < 9; i++) add(cyl(0.1, 0.1, 0.026, 18), gold, [-0.75 + i * 0.17, -0.86, 0.86 + (i % 3) * 0.08], [i % 4 ? 0 : 0.6, 0, 0]); add(tube([[-0.95, 0.12, 0.3], [-0.8, 0.12, 0.3], [-0.55, 0.13, 0.32]], 0.09, 14), paper);
     } break;
   }
   return merged(g);

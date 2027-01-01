@@ -1,7 +1,9 @@
 import { money } from '../../core/format';
 import type { Category } from '../../core/types';
+import { GOLD_PER_GRAM } from '../../data/panning';
+import { dustDisplay } from '../../rendering/models/equipment';
 import { CATEGORIES, MUSEUM_SETS, treasureById } from '../../data/treasures';
-import { appraisalFee, appraise, canAuction, claimSets, consign, donate, has, marketRate, pawnOffer, restore, restoreCost, sell, sellAll } from '../../systems/Economy';
+import { appraisalFee, appraise, canAuction, claimSets, consign, donate, dustOffer, has, marketRate, pawnOffer, restore, restoreCost, sell, sellAll, sellDust } from '../../systems/Economy';
 import { btn, empty, itemRow, type Panel, type UiContext } from '../context';
 
 const byValue = (ctx: UiContext) => [...ctx.profile.stash].sort((a, b) => pawnOffer(ctx.profile, b) - pawnOffer(ctx.profile, a));
@@ -21,14 +23,16 @@ export function pawnPanel(ctx: UiContext): Panel {
     render() {
       const market = (Object.keys(CATEGORIES) as Category[]).map((c) => { const r = marketRate(p, c), d = Math.round((r - 1) * 100); return `<li><span>${CATEGORIES[c]}</span>${sparkline(p.market[c])}<b class="${d > 4 ? 'up' : d < -4 ? 'down' : ''}">${d > 0 ? '+' : ''}${d}%</b></li>`; }).join('');
       const items = byValue(ctx), junk = items.filter((i) => treasureById(i.defId).rarity === 'junk');
-      const rows = items.map((i) => itemRow(ctx, i, `${i.appraised ? '' : btn('appraise', i.uid, `Appraise ${money(appraisalFee(p, i))}`, { cls: 'ghost', off: p.money < appraisalFee(p, i), title: 'Shows the exact value. Appraised items sell for more.' })}${btn('sell', i.uid, `Sell ${money(pawnOffer(p, i))}`, { cls: 'gold' })}`)).join('');
-      return `<div class="split"><section>${items.length ? `<ul class="items">${rows}</ul>` : NOTHING}</section>
+      const dust = p.dust > 0 ? `<li class="item"><img class="thumb" src="${ctx.preview.thumbOf('dust', dustDisplay)}" alt=""><div class="item-main"><b>Gold dust</b><small>${p.dust.toFixed(1)} g, sold by weight</small></div><div class="item-value"><b>${money(p.dust * GOLD_PER_GRAM * marketRate(p, 'gold'))}</b><small>Today's gold price</small></div><div class="item-actions">${btn('dust', '', `Sell ${money(dustOffer(p))}`, { cls: 'gold' })}</div></li>` : '';
+      const rows = dust + items.map((i) => itemRow(ctx, i, `${i.appraised ? '' : btn('appraise', i.uid, `Appraise ${money(appraisalFee(p, i))}`, { cls: 'ghost', off: p.money < appraisalFee(p, i), title: 'Shows the exact value. Appraised items sell for more.' })}${btn('sell', i.uid, `Sell ${money(pawnOffer(p, i))}`, { cls: 'gold' })}`)).join('');
+      return `<div class="split"><section>${rows ? `<ul class="items">${rows}</ul>` : NOTHING}</section>
         <aside><h3>Market prices</h3><p class="news">${p.headline}</p><ul class="market">${market}</ul>
         <p class="hint">Prices change after every trip.</p>
         ${junk.length ? btn('junk', '', `Sell scrap (${junk.length})`, { cls: 'ghost' }) : ''}${items.length > 1 ? btn('all', '', `Sell all for ${money(items.reduce((a, i) => a + pawnOffer(p, i), 0))}`, { cls: 'gold' }) : ''}</aside></div>`;
     },
     act(a, arg) {
       if (a === 'sell') { ctx.toast(`Sold for ${money(sell(p, arg))}`, 'good'); ctx.audio.coins(); }
+      if (a === 'dust') { ctx.toast(`Sold for ${money(sellDust(p))}`, 'good'); ctx.audio.coins(); }
       if (a === 'junk') { ctx.toast(`Scrap sold for ${money(sellAll(p, (i) => treasureById(i.defId).rarity === 'junk'))}`, 'good'); ctx.audio.coins(); }
       if (a === 'all') { ctx.toast(`All sold for ${money(sellAll(p, () => true))}`, 'good'); ctx.audio.coins(); }
       if (a === 'appraise') appraise(p, arg) ? ctx.audio.uncover() : ctx.audio.deny();

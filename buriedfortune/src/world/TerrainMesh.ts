@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TILE, surfaces } from '../rendering/Surfaces';
-import { CELL, TerrainData, WORLD_BOTTOM } from './TerrainData';
+import { CELL, TerrainData, WATER, WORLD_BOTTOM } from './TerrainData';
 
 /** Depth of the diggable slice. The front is cut open at z = 0. */
 export const BAND = 2.4;
@@ -19,7 +19,9 @@ function soilMaterial(t: TerrainData): THREE.MeshStandardMaterial {
       uB: { value: new THREE.Vector3(L[0].until, L[1].until, L[2].until) },
       uG: { value: t.loc.theme.grass.map((c) => new THREE.Color(c)) },
       // Loose sand is smooth and nearly stone-free; heavy soil is lumpy.
-      uSand: { value: t.loc.maxSlope < 2 ? 1 : 0 }, uStony: { value: Math.min(1, 0.35 + t.loc.rocks * 0.16) }, uTurf: { value: t.loc.theme.grassAmount > 0.3 ? 1 : 0 },
+      uSand: { value: t.loc.maxSlope < 2 && !t.loc.theme.river ? 1 : 0 }, uStony: { value: t.loc.theme.river ? 1.7 : Math.min(1, 0.35 + t.loc.rocks * 0.16) }, uTurf: { value: t.loc.theme.grassAmount > 0.3 ? 1 : 0 },
+      // Turf stops at the water's edge, and river beds are laid down flat.
+      uShore: { value: t.loc.theme.river ? WATER + 0.12 : -99 }, uWander: { value: t.loc.theme.river ? 0.22 : 1 },
     });
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float aSurf; attribute float aKind; varying vec3 vW; varying float vSurf; varying float vKind;')
@@ -27,7 +29,7 @@ function soilMaterial(t: TerrainData): THREE.MeshStandardMaterial {
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vW; varying float vSurf; varying float vKind;
-        uniform sampler2D uRelief, uDetail; uniform vec3 uL[4]; uniform vec3 uB; uniform vec3 uG[2]; uniform float uSand, uStony, uTurf;
+        uniform sampler2D uRelief, uDetail; uniform vec3 uL[4]; uniform vec3 uB; uniform vec3 uG[2]; uniform float uSand, uStony, uTurf, uShore, uWander;
         vec3 soilN = vec3(0., 0., 1.); float soilRough = .95;
         float soft(vec2 p) { return texture2D(uRelief, p).a; }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -41,7 +43,7 @@ function soilMaterial(t: TerrainData): THREE.MeshStandardMaterial {
         vec4 re = mix(texture2D(uRelief, qa), texture2D(uRelief, qb), pick), de = mix(texture2D(uDetail, qa), texture2D(uDetail, qb), pick);
         float big = soft(q * .045), mid = soft(q * vec2(.12, .3) + .5);
         // Strata wander, interfinger and blur into each other.
-        float d = depth + ((soft(vec2(vW.x * .018, .31)) - .5) * 1.7 + (soft(vec2(vW.x * .11, .77)) - .5) * .42) * smoothstep(.15, .9, depth) + (de.r - .5) * .16 + (mid - .5) * .16;
+        float d = depth + ((soft(vec2(vW.x * .018, .31)) - .5) * 1.7 + (soft(vec2(vW.x * .11, .77)) - .5) * .42) * uWander * smoothstep(.15, .9, depth) + (de.r - .5) * .16 + (mid - .5) * .16;
         float w = mix(.05, .13, uSand);
         vec3 k = smoothstep(uB - w, uB + w, vec3(d));
         vec3 col = mix(mix(mix(uL[0], uL[1], k.x), uL[2], k.y), uL[3], k.z);
@@ -61,8 +63,8 @@ function soilMaterial(t: TerrainData): THREE.MeshStandardMaterial {
         // Cracked bedrock.
         float crack = 1. - smoothstep(0., .02, abs(soft(q * vec2(.09, .16) + .15) - .5)); col *= 1. - .5 * crack * rock;
         // Humus and rootlets just under the turf.
-        if (!top) { float humus = (1. - smoothstep(.05, .55, depth + (mid - .5) * .4)) * uTurf; col *= mix(vec3(1.), vec3(.5, .46, .42), humus);
-          col = mix(col, vec3(.42, .3, .18), de.a * (1. - smoothstep(.3, 1.6, depth)) * uTurf * .75); }
+        if (!top) { float humus = (1. - smoothstep(.05, .55, depth + (mid - .5) * .4)) * uTurf * smoothstep(uShore, uShore + .15, vSurf); col *= mix(vec3(1.), vec3(.5, .46, .42), humus);
+          col = mix(col, vec3(.42, .3, .18), de.a * (1. - smoothstep(.3, 1.6, depth)) * uTurf * smoothstep(uShore, uShore + .15, vSurf) * .75); }
         else { col *= .9; }
         col *= 1. - .22 * smoothstep(1., 7., depth);
         col = mix(vec3(dot(col, vec3(.3, .59, .11))), col, .84);
@@ -71,7 +73,7 @@ function soilMaterial(t: TerrainData): THREE.MeshStandardMaterial {
         // Turf mat, fraying over the lip.
         float fray = .05 + .17 * soft(vec2(vW.x * .55, .2)) + .1 * texture2D(uDetail, vec2(vW.x * .9, .5)).r;
         float turf = top ? 1. - smoothstep(.03, .07, depth) : 1. - smoothstep(fray - .012, fray + .012, depth);
-        turf *= mix(.0, 1., uTurf);
+        turf *= uTurf * smoothstep(uShore, uShore + .1, vSurf + (mid - .5) * .12);
         vec3 g = mix(uG[0], uG[1], smoothstep(.35, .65, soft(vec2(vW.x, vW.z) * .22))) * (top ? .5 : .34) * (.55 + .8 * texture2D(uDetail, top ? q * .9 : vec2(vW.x * 2.6, vW.y * .35)).r);
         g = mix(g, uL[0] * .55, .35 * (1. - re.z));
         col = mix(col, g, turf); bump *= 1. - .5 * turf;

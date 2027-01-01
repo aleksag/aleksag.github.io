@@ -59,7 +59,7 @@ export function sense(coilX: number, coilY: number, buried: readonly Buried[], h
   const { detector: det, mineralization, time } = ctx;
   let best = 0, target: Buried | null = null, rock: HotRock | null = null, rejected = false;
   for (const b of buried) {
-    if (b.collected || Math.abs(b.x - coilX) > 5) continue;
+    if (b.collected || b.def.silent || Math.abs(b.x - coilX) > 5) continue;
     const metalId = METALS[b.def.metal].id;
     const s = response(coilX, coilY, b.x, b.y, b.def.size, metalId, b.bias, det, mineralization);
     if (ctx.discriminate && metalId < IRON_ID) { if (s > THRESHOLD) rejected = true; continue; }

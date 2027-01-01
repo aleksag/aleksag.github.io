@@ -22,6 +22,8 @@ export class CameraRig {
   private t = 0;
 
   setAspect(a: number) { this.aspect = a; }
+  /** Usual zoom on a trip. Tall screens stand further back, so there is still some ground to either side. */
+  tripView() { this.targetView = clamp(8 / this.aspect, 11, 17); this.minView = 7.5; this.maxView = Math.max(17, this.targetView * 1.2); }
   zoom(delta: number) { this.targetView = clamp(this.targetView * (1 + delta), this.minView, this.maxView); }
   addShake(s: number) { this.shake = Math.min(0.5, this.shake + s); }
   snap() { this.x = this.tx; this.y = this.ty; this.view = this.targetView; this.update(0); }

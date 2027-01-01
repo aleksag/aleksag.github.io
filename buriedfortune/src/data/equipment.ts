@@ -12,7 +12,7 @@ export const DETECTORS: DetectorDef[] = [
   },
   {
     id: 'd2', tier: 2, name: 'Marlow Fieldmate', tagline: 'Needle meter, two tones',
-    perk: 'Low tone for iron, high tone for the rest. Press Q to mute iron.',
+    perk: 'Low tone for iron, high tone for the rest. Iron can be muted.',
     price: 240, upkeep: 4, radius: 1.05, maxDepth: 2.2, stability: 0.62, groundBalance: 0.3, pinpointError: 0.5,
     idError: null, tones: 2, canDiscriminate: true, showsDepth: false, showsSize: false, groundScan: false, color: 0x5f7f45,
   },
@@ -90,6 +90,7 @@ export const ACCESSORIES: AccessoryDef[] = [
   { id: 'mineralScanner', name: 'Mineral Scanner', price: 900, tagline: 'Clips onto any detector', perk: 'Labels hot rocks as false signals.' },
   { id: 'cleaningKit', name: 'Restoration Kit', price: 550, tagline: 'Brushes, picks and distilled water', perk: 'Restoring a find always improves it, and by more.' },
   { id: 'appraisalKit', name: 'Field Appraisal Kit', price: 2600, tagline: 'Loupe, scale and price guide', perk: 'Every find is appraised for free when you dig it up.' },
+  { id: 'sieve', name: 'Gravel Sieve', price: 260, tagline: 'Wire mesh in an ash hoop', perk: 'For gold panning. Keeps the big stones out, so each pan has 40% less gravel to wash.' },
   { id: 'historicalMaps', name: 'Historical Maps', price: 1800, tagline: 'Parish and estate surveys', perk: 'Marks the richest ground on the strip at the top of the screen.' },
 ];
 

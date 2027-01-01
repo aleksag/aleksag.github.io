@@ -2,7 +2,8 @@ import type { AccessoryId, Category, FoundItem, LocationDef, Profile } from '../
 import { clamp, lerp } from '../core/rng';
 import { BALANCE as B } from '../data/balance';
 import { ACCESSORIES, DETECTORS, DIGGERS, BASE_CAPACITY, detectorById, diggerById } from '../data/equipment';
-import { LOCATIONS } from '../data/locations';
+import { SITES } from '../data/locations';
+import { GOLD_PER_GRAM, PANS, panById } from '../data/panning';
 import { CATEGORIES, MUSEUM_SETS, treasureById } from '../data/treasures';
 
 type Rand = () => number;
@@ -46,8 +47,17 @@ export function transact(p: Profile, label: string, amount: number) {
   if (p.ledger.length > 60) p.ledger.length = 60;
 }
 
+/** River gold is weighed, not appraised: the price is the day's gold price and nothing else. */
+export const dustOffer = (p: Profile) => Math.round(p.dust * GOLD_PER_GRAM * marketRate(p, 'gold') * B.pawnRate);
+export function sellDust(p: Profile): number {
+  const price = dustOffer(p);
+  if (price <= 0) return 0;
+  transact(p, `Sold ${p.dust.toFixed(1)} g of gold dust`, price); p.dust = 0;
+  return price;
+}
+
 const take = (p: Profile, uid: string) => {
-  const i = p.stash.findIndex((s) => s.uid === uid);
+  const i = p.stash.findIndex((s) => s.uid === uid && !treasureById(s.defId).story);
   return i < 0 ? null : p.stash.splice(i, 1)[0];
 };
 
@@ -60,7 +70,7 @@ export function sell(p: Profile, uid: string): number {
 }
 
 export function sellAll(p: Profile, filter: (i: FoundItem) => boolean): number {
-  const items = p.stash.filter(filter);
+  const items = p.stash.filter((i) => filter(i) && !treasureById(i.defId).story);
   const total = items.reduce((a, i) => a + pawnOffer(p, i), 0);
   p.stash = p.stash.filter((i) => !items.includes(i));
   if (items.length) transact(p, `Sold ${items.length} item${items.length > 1 ? 's' : ''}`, total);
@@ -93,7 +103,7 @@ export function restore(p: Profile, uid: string, rand: Rand = Math.random): numb
 export const canAuction = (item: FoundItem) => item.appraised && ['rare', 'legendary'].includes(treasureById(item.defId).rarity);
 export function consign(p: Profile, uid: string): boolean {
   const found = p.stash.find((i) => i.uid === uid);
-  if (!found || !canAuction(found)) return false;
+  if (!found || !canAuction(found) || treasureById(found.defId).story) return false;
   take(p, uid);
   p.auctions.push({ item: found, reserve: trueValue(p, found), settlesOn: p.day + 1 });
   return true;
@@ -101,7 +111,7 @@ export function consign(p: Profile, uid: string): boolean {
 
 export function donate(p: Profile, uid: string): boolean {
   const item = p.stash.find((i) => i.uid === uid);
-  if (!item || p.museum.includes(item.defId)) return false;
+  if (!item || treasureById(item.defId).story || p.museum.includes(item.defId)) return false;
   take(p, uid);
   p.museum.push(item.defId);
   return true;
@@ -123,6 +133,11 @@ export function buyDigger(p: Profile, id: string): boolean {
   if (p.ownedDiggers.includes(id) || p.money < d.price) return false;
   transact(p, `Bought ${d.name}`, -d.price); p.ownedDiggers.push(id); p.digger = id; return true;
 }
+export function buyPan(p: Profile, id: string): boolean {
+  const d = panById(id);
+  if (p.ownedPans.includes(id) || p.money < d.price) return false;
+  transact(p, `Bought ${d.name}`, -d.price); p.ownedPans.push(id); p.pan = id; return true;
+}
 export function buyAccessory(p: Profile, id: AccessoryId): boolean {
   const a = ACCESSORIES.find((x) => x.id === id)!;
   if (has(p, id) || p.money < a.price || (a.requires && !has(p, a.requires))) return false;
@@ -130,15 +145,15 @@ export function buyAccessory(p: Profile, id: AccessoryId): boolean {
 }
 export function buyPermit(p: Profile, loc: LocationDef): boolean {
   if (p.permits.includes(loc.id) || p.money < loc.permit) return false;
-  transact(p, `Permit: ${loc.name}`, -loc.permit); p.permits.push(loc.id); return true;
+  transact(p, `${loc.theme.river ? 'Claim' : 'Permit'}: ${loc.name}`, -loc.permit); p.permits.push(loc.id); return true;
 }
 export const upkeep = (p: Profile) => detectorById(p.detector).upkeep + diggerById(p.digger).upkeep;
 
 export function netWorth(p: Profile): number {
-  const gear = [...DETECTORS.filter((d) => p.ownedDetectors.includes(d.id)), ...DIGGERS.filter((d) => p.ownedDiggers.includes(d.id)), ...ACCESSORIES.filter((a) => has(p, a.id))]
+  const gear = [...DETECTORS.filter((d) => p.ownedDetectors.includes(d.id)), ...DIGGERS.filter((d) => p.ownedDiggers.includes(d.id)), ...ACCESSORIES.filter((a) => has(p, a.id)), ...PANS.filter((d) => p.ownedPans.includes(d.id))]
     .reduce((a, d) => a + d.price * 0.5, 0);
-  const land = LOCATIONS.filter((l) => p.permits.includes(l.id)).reduce((a, l) => a + l.permit, 0);
-  const goods = p.stash.reduce((a, i) => a + pawnOffer(p, i), 0) + p.auctions.reduce((a, l) => a + l.reserve, 0);
+  const land = SITES.filter((l) => p.permits.includes(l.id)).reduce((a, l) => a + l.permit, 0);
+  const goods = dustOffer(p) + p.stash.reduce((a, i) => a + pawnOffer(p, i), 0) + p.auctions.reduce((a, l) => a + l.reserve, 0);
   return Math.round(p.money + gear + land + goods);
 }
 

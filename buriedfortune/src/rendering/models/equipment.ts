@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { AccessoryId, DetectorDef, DiggerDef } from '../../core/types';
+import type { AccessoryId, DetectorDef, DiggerDef, PanDef } from '../../core/types';
 import { boulder, box, build, cone, cyl, lathe, mesh, part, puff, ribbon, slab, sphere, torus, tube, warp } from '../geo';
 
 type P3 = [number, number, number];
@@ -110,6 +110,31 @@ export function diggerDisplay(d: DiggerDef) {
   const { group } = buildDigger(d), g = new THREE.Group(), len = d.id === 's1' ? 0.6 : d.id === 's5' ? 1.5 : d.id === 's6' ? 1.7 : 1.34;
   group.position.y = -len / 2; const inner = new THREE.Group(); inner.add(group); inner.rotation.z = -0.5; inner.scale.setScalar(2.05 / len * (d.id === 's1' ? 0.8 : 1)); g.add(inner); return g;
 }
+/** A gold pan with a rim radius of 1, standing on y 0. The riffles are on the lip side, +z. */
+export const PAN = { rim: 1, base: 0.6, depth: 0.32 };
+export function buildPan(d: PanDef) {
+  const { rim, base, depth } = PAN, dent = (p: THREE.Vector3) => { const a = Math.atan2(p.z, p.x), k = Math.min(1, Math.max(0, (Math.hypot(p.x, p.z) - base) * 6)); p.y += (Math.sin(a * 3 + 1) * 0.004 + Math.sin(a * 7) * 0.002) * k; };
+  // Handled for years: bright where hands and gravel rub, dark in the corner.
+  const use = (p: THREE.Vector3, c: THREE.Color) => { const r = Math.hypot(p.x, p.z), n = Math.sin(p.x * 23 + p.z * 9) * Math.sin(p.z * 31 - p.x * 7); c.multiplyScalar(0.86 + 0.14 * n - 0.3 * Math.exp(-(((r - base) / 0.05) ** 2))); if (r > 0.96) c.lerp(new THREE.Color(0xe6e2d8), 0.25); };
+  const wall = (t: number, o = 0): [number, number] => [base + (rim - base) * t + o * 0.6, 0.02 + (depth - 0.02) * t - o * 0.7];
+  const body = warp(lathe([[0, 0.02], [base * 0.25, 0.02], [base * 0.5, 0.02], [base * 0.75, 0.02], [base - 0.03, 0.02], ...[0.04, 0.25, 0.5, 0.75, 1].map((t) => wall(t)), [rim + 0.02, depth - 0.004], ...[1, 0.6, 0.2].map((t) => wall(t, 0.025)), [base - 0.02, -0.004], [0, -0.004]], 96), dent);
+  const ridges = [0, 3, 4][d.tier - 1], bits = [part(body, d.color, { surf: 'metal', paint: use }), part(warp(torus(rim + 0.012, 0.019, 10, 60).rotateX(Math.PI / 2), (p) => { p.y += depth; dent(p); }), d.color, { surf: 'metal', paint: use })];
+  for (let i = 0; i < ridges; i++) { const [r, y] = wall(0.24 + i * 0.15), arc = 1.9 - i * 0.12; bits.push(part(torus(r - 0.004, 0.017, 8, 40, arc).rotateZ(Math.PI / 2 - arc / 2).rotateX(Math.PI / 2), d.color, { at: [0, y, 0], surf: 'metal', paint: use })); }
+  return build(bits);
+}
+/** Gold dust in a corked glass vial. */
+export function dustDisplay() {
+  const g = new THREE.Group(), gold = [0xffc53d, 0xe8a820, 0xffd766];
+  g.add(mesh(build([
+    part(lathe([[0, -0.92], [0.4, -0.92], [0.5, -0.84], [0.52, -0.7], [0.52, 0.02], [0.3, 0.1], [0, 0.14]], 32), 0xd99a12, { surf: 'metal' }), ...Array.from({ length: 90 }, (_, i) => { const a = i * 2.4, k = i / 90, side = i % 2; return part(boulder(0.05 + (i % 4) * 0.018, i + 1, 2), gold[i % 3], { at: side ? [Math.cos(a) * 0.48, -0.86 + k * 0.92, Math.sin(a) * 0.48] : [Math.cos(a) * 0.46 * Math.sqrt(k), 0.08, Math.sin(a) * 0.46 * Math.sqrt(k)], scale: [1, 0.6, 1], surf: 'metal' }); }),
+    part(lathe([[0, 0.66], [0.27, 0.66], [0.31, 0.98], [0.28, 1.02], [0, 1.02]], 24), 0xb98a52, { surf: 'wood' }),
+  ])));
+  const glass = new THREE.Mesh(lathe([[0, -1], [0.52, -1], [0.62, -0.92], [0.62, 0.42], [0.55, 0.56], [0.34, 0.66], [0.32, 0.8], [0.4, 0.84], [0.4, 0.92], [0.33, 0.93]], 48), new THREE.MeshStandardMaterial({ color: 0xdff0ee, transparent: true, opacity: 0.32, roughness: 0.05, side: THREE.DoubleSide, depthWrite: false }));
+  g.add(glass); g.scale.setScalar(0.95); return g;
+}
+export function panDisplay(d: PanDef) {
+  const g = new THREE.Group(), m = mesh(buildPan(d)); m.position.y = -0.12; m.scale.setScalar(d.tier === 3 ? 1.12 : 0.98); g.add(m); g.rotation.x = 0.85; const o = new THREE.Group(); o.add(g); return o;
+}
 export function accessoryDisplay(id: AccessoryId) {
   const W = 0x8a5a36, D = 0x2f3436;
   const pack = (c: number, dark: number, big: boolean) => [
@@ -145,6 +170,12 @@ export function accessoryDisplay(id: AccessoryId) {
       part(torus(0.5, 0.065, 14, 32), BRASS, { at: [-0.1, 0.35, 0], surf: 'metal' }), part(torus(0.445, 0.02, 8, 32), 0x9b7a30, { at: [-0.1, 0.35, 0.05], surf: 'metal' }), part(warp(sphere(0.45, 20, 12), (p) => { p.z *= 0.12; }), 0xc9ecf2, { at: [-0.1, 0.35, 0], surf: 'gloss' }), part(slab([[-0.24, 0.02], [-0.16, 0.1], [0.1, 0.24], [0.08, 0.16]], 0.01, 0.002), 0xffffff, { at: [-0.18, 0.4, 0.055], surf: 'gloss' }),
       part(cyl(0.05, 0.06, 0.16, 12), BRASS, { at: [0.24, -0.11, 0], rot: [0, 0, 0.65], surf: 'metal' }), part(lathe([[0, -0.4], [0.075, -0.38], [0.1, -0.25], [0.075, 0], [0.085, 0.2], [0.06, 0.32]], 24), W, { at: [0.47, -0.42, 0], rot: [0, 0, 0.65], surf: 'wood' }),
       part(lathe([[0, -0.2], [0.1, -0.1], [0.2, 0.05], [0.14, 0.13], [0, 0.13]], 8, false), 0x59d0bd, { at: [-0.6, -0.62, 0.22], rot: [0.35, 0.3, 0.2], surf: 'gloss' }), ...[0, 1, 2].map((i) => part(cyl(0.14 - i * 0.03, 0.15 - i * 0.03, 0.12, 14), BRASS, { at: [-0.18 + i * 0.27, -0.83, 0.2], surf: 'metal' })), ...[0, 1, 2].map((i) => part(sphere(0.05), BRASS, { at: [-0.18 + i * 0.27, -0.74, 0.2], surf: 'metal' }))],
+    sieve: () => [
+      ...[0, 1].map((i) => part(lathe([[0.86 - i * 0.05, -0.2], [0.92 - i * 0.05, -0.2], [0.92 - i * 0.05, 0.2], [0.86 - i * 0.05, 0.2], [0.86 - i * 0.05, -0.2]], 64, false), i ? 0x9a7148 : 0xb98a52, { rot: [1.05, 0, 0], surf: 'wood' })),
+      ...Array.from({ length: 19 }, (_, i) => (i - 9) * 0.088).flatMap((u) => { const l = 2 * Math.sqrt(0.83 * 0.83 - u * u); return [
+        part(tube([[u, -0.15, -l / 2], [u, -0.165, 0], [u, -0.15, l / 2]], 0.009, 12, false, 5), 0x9fa9ad, { rot: [1.05, 0, 0], surf: 'metal' }), part(tube([[-l / 2, -0.15, u], [0, -0.17, u], [l / 2, -0.15, u]], 0.009, 12, false, 5), 0x9fa9ad, { rot: [1.05, 0, 0], surf: 'metal' })]; }),
+      ...Array.from({ length: 10 }, (_, i) => { const a = i * 0.628, y = Math.cos(1.05) * 0.14 - Math.sin(1.05) * Math.sin(a) * 0.925, z = Math.sin(1.05) * 0.14 + Math.cos(1.05) * Math.sin(a) * 0.925; return part(sphere(0.02), BRASS, { at: [Math.cos(a) * 0.925, y, z], surf: 'metal' }); }),
+    ],
     historicalMaps: () => [
       part(warp(new THREE.PlaneGeometry(1.5, 1.05, 30, 20), (p) => { p.z = Math.sin(p.x * 7) * 0.02 + Math.abs(((p.x + 0.75) % 0.5) - 0.25) * 0.1 + Math.sin(p.y * 9 + p.x * 4) * 0.008; }), 0xe9d3a0, { rot: [-0.2, 0, 0.06], surf: 'plain', paint: (p, c) => { const k = Math.sin(p.x * 6 + 1) * 0.16 - p.y; if (Math.abs(k) < 0.035) c.set(0x7fb0c0); else if (Math.abs(p.x) > 0.7 || Math.abs(p.y) > 0.47) c.multiplyScalar(0.72); else c.multiplyScalar(0.9 + 0.12 * Math.sin(p.x * 11) * Math.sin(p.y * 13)); } }),
       ...[-1, 1].flatMap((s) => [part(cyl(0.085, 0.085, 1.12, 12), 0xd8bd85, { at: [s * 0.76, s * 0.045, 0.03], rot: [-0.2, 0, 0.06] }), ...[-1, 1].map((q) => part(lathe([[0, -0.09], [0.05, -0.08], [0.04, -0.03], [0.075, 0.02], [0.05, 0.09], [0, 0.1]], 16), W, { at: [s * 0.76 - q * 0.036, s * 0.045 + q * 0.63, 0.03 - q * 0.12], rot: [-0.2 + (q < 0 ? 3.14 : 0), 0, 0.06], surf: 'wood' }))]),

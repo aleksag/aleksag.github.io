@@ -1,17 +1,27 @@
 import type { LocationDef } from '../core/types';
-import { Rng, clamp, noise1 } from '../core/rng';
+import { Rng, clamp, noise1, smooth } from '../core/rng';
 
 /** Something harder than soil. Soil cannot be removed beneath it until it is broken. */
 export interface Obstacle {
   kind: 'rock' | 'root';
   x: number; y: number; rx: number; ry: number;
   hp: number; maxHp: number; alive: boolean; seed: number;
+  /** A cut stone that no tool can break. */
+  slab?: boolean;
 }
 
 export interface CarveResult { removed: number; hit: Obstacle | null; broke: Obstacle | null; layer: number }
 
 export const CELL = 0.1;
 export const WORLD_BOTTOM = -9.5;
+/** Height of the river surface. The truck stands on the bank at 0. */
+export const WATER = -0.4;
+/** The river bed along the front: pools, shallows and the odd gravel bar, with dry bank at both ends. */
+export const riverBed = (x: number, width: number, s: number) => {
+  const bed = WATER - (0.36 + 0.16 * noise1(x * 0.13, s) + 0.07 * noise1(x * 0.41, s + 5)) + 0.02 * noise1(x * 1.7, s + 9);
+  const wet = smooth(9, 12.2, x) * smooth(0, 4, width - x);
+  return bed * wet + 0.03 * noise1(x * 0.9, s + 9) * (1 - wet);
+};
 
 /**
  * Simulation side of the terrain: fine columns of soil with a smooth surface height each.
@@ -36,7 +46,7 @@ export class TerrainData {
       const x = i * CELL;
       const flat = clamp((x - 7) / 8) * clamp((loc.width - x) / 4);
       const y = (noise1(x * 0.07, s) * 1.1 + noise1(x * 0.19, s + 5) * 0.45) * loc.roughness * flat + noise1(x * 0.9, s + 9) * 0.03;
-      this.h[i] = this.h0[i] = y;
+      this.h[i] = this.h0[i] = loc.theme.river ? riverBed(x, loc.width, s) : y;
     }
   }
 

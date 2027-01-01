@@ -16,10 +16,16 @@ import { generateDeposit, TRUCK_X, type Buried, type Deposit } from '../systems/
 import { TerrainData } from '../world/TerrainData';
 import { BAND } from '../world/TerrainMesh';
 import { World } from '../world/World';
+import type { Hiding, Landmark } from '../data/story';
+import { buryStory, keepStoryItem } from '../systems/Story';
+import { Trail } from './Trail';
 
 export type ToolSlot = 'detector' | 'digger' | 'trowel';
 export interface ExpeditionEvents {
   found(item: FoundItem, isNew: boolean): void;
+  /** A piece of the trail has been picked up, or a landmark looked at. */
+  kept(item: FoundItem): void;
+  read(l: Landmark): void;
   toast(text: string, tone?: 'good' | 'bad' | 'info'): void;
   finished(reason: 'home' | 'time'): void;
 }
@@ -32,6 +38,7 @@ export class Expedition {
   readonly deposit: Deposit;
   readonly world: World;
   readonly player: Player;
+  readonly trail: Trail;
   readonly character = new Character();
   readonly detector: DetectorDef;
   readonly digger: DiggerDef;
@@ -62,14 +69,17 @@ export class Expedition {
   private lastHoleX = -99;
   private lastWarn = 0;
   private uncovered = new Set<Buried>();
+  private spot: Hiding | null; private disturbed = false;
   private rand: () => number;
 
   constructor(readonly loc: LocationDef, private profile: Profile, seed: number, private engine: Engine, private input: Input, private audio: AudioEngine, private events: ExpeditionEvents, shadows: boolean) {
     this.detector = detectorById(profile.detector); this.digger = diggerById(profile.digger);
     this.terrain = new TerrainData(loc, seed);
     this.deposit = generateDeposit(loc, this.terrain, seed, profile.day, !profile.tutorialDone);
+    const { spot, slab } = buryStory(profile, loc, this.terrain, this.deposit, seed); this.spot = spot; if (slab) this.terrain.obstacles.push(slab);
     this.terrain.populateObstacles(new Rng(seed + 7), (x, y, r) => this.deposit.buried.some((b) => Math.hypot(b.x - x, b.y - y) < r + b.def.size));
     this.world = new World(loc, this.terrain, seed, engine, { truck: true, lantern: has(profile, 'batteries'), shadows, keepClear: (x) => x > 0 && x < 9 });
+    this.trail = new Trail(loc.id, profile, this.world, slab, audio, events);
     this.player = new Player(7.4, this.terrain);
     this.duration = loc.duration; this.timeLeft = loc.duration + (has(profile, 'batteries') ? BALANCE.lanternSeconds : 0);
     this.character.setPack(has(profile, 'backpack2') ? 2 : has(profile, 'backpack1') ? 1 : 0);
@@ -77,7 +87,7 @@ export class Expedition {
     this.world.scene.add(this.character.group);
     this.reading = this.senseAt(this.player.x, this.player.y);
     const r = new Rng(seed + 3); this.rand = () => r.next();
-    const rig = engine.rig; rig.limits = [0, this.terrain.width]; rig.targetView = 11; rig.minView = 7.5; rig.maxView = 17;
+    const rig = engine.rig; rig.limits = [0, this.terrain.width]; rig.tripView();
     this.follow(); rig.snap();
     audio.setAmbience(loc.theme.ambience);
   }
@@ -88,7 +98,7 @@ export class Expedition {
   get allFinds() { return [...this.truck, ...this.bag]; }
   get estimatedValue() { return this.allFinds.reduce((a, i) => { const [lo, hi] = estimate(this.profile, i); return a + (lo + hi) / 2; }, 0); }
   get dayProgress() { return clamp(this.elapsed / this.duration); }
-  get night() { return clamp((this.elapsed - this.duration) / 8); }
+  get night() { return Math.max(this.loc.theme.gloom ?? 0, clamp((this.elapsed - this.duration) / 8)); }
 
   private senseAt(x: number, y: number) {
     return sense(x, y, this.deposit.buried, this.deposit.hotRocks, { detector: this.detector, mineralization: this.loc.mineralization, discriminate: this.discriminate, mineralScanner: has(this.profile, 'mineralScanner'), time: this.elapsed });
@@ -97,8 +107,9 @@ export class Expedition {
     const rig = this.engine.rig;
     rig.tx = this.player.x + this.player.facing * 1.2;
     // Ground sits a little above the middle; the view sinks with the player in deep pits.
-    const ground = this.terrain.originalAt(this.player.x);
-    rig.ty = ground * 0.5 + this.player.y * 0.5 - rig.view * 0.02 - (ground - this.player.y) * 0.25;
+    // On tall screens the controls fill the bottom, so everything moves up.
+    const ground = this.terrain.originalAt(this.player.x), up = rig.aspect < 0.7 ? 0.065 : 0;
+    rig.ty = ground * 0.5 + this.player.y * 0.5 - rig.view * (0.02 + up) - (ground - this.player.y) * 0.25;
   }
 
   setTool(t: ToolSlot) {
@@ -113,7 +124,8 @@ export class Expedition {
     else if (code === 'Digit3') this.setTool('trowel');
     else if (code === 'KeyQ') this.toggleDiscrimination();
     else if (code === 'KeyF') this.plantFlag();
-    else if (code === 'KeyE') { if (this.nearest) this.collect(this.nearest); else if (this.atTruck) this.finish('home'); }
+    else if (code === 'KeyE') { if (this.nearest) this.collect(this.nearest); else if (!this.trail.use() && this.atTruck) this.finish('home'); }
+    else if (code === 'KeyR') this.trail.use();
   }
   toggleDiscrimination() {
     if (!this.detector.canDiscriminate) { this.events.toast('This detector can\'t tell metals apart.', 'info'); return; }
@@ -133,8 +145,12 @@ export class Expedition {
 
   collect(b: Buried) {
     if (b.collected) return;
+    if (b.def.story) {
+      b.collected = true; this.nearest = null; keepStoryItem(this.profile, b.def.id); this.audio.pickup(); this.audio.fanfare('rare'); this.cheer = 1.6;
+      this.world.glow.burst({ x: b.x, y: b.y + 0.2, count: 60, colors: [0xffd75a, 0xfff3b8, 0xffa93a], speed: 3, up: 5, size: 0.13, life: 1.4, gravity: 7 }); this.events.kept(b.item); return;
+    }
     if (this.slots + b.def.slots > this.capacity) {
-      this.warn(b.def.slots > this.capacity ? 'Too big for your backpack.' : 'Backpack full. Drop something (Tab) or unload at the truck.');
+      this.warn(b.def.slots > this.capacity ? 'Too big for your backpack.' : 'Backpack full. Drop something or unload at the truck.');
       return;
     }
     b.collected = true; this.nearest = null; this.bag.push(b.item); this.tutorial.collected++;
@@ -196,7 +212,7 @@ export class Expedition {
     dropUndermined(this.terrain, this.deposit.buried, dt);
     this.updateFinds();
     this.updateDetector(dt);
-    this.updateTruck();
+    this.updateTruck(); this.trail.update(p.x);
     this.cheer = Math.max(0, this.cheer - dt);
     this.follow();
     this.render(dt, aim, wantsDig && inReach);
@@ -207,7 +223,7 @@ export class Expedition {
     for (const b of this.deposit.buried) {
       if (b.collected || Math.abs(b.x - this.player.x) > 2.2 || exposure(this.terrain, b) < COLLECT_EXPOSURE) continue;
       const s = e.rig.project(new THREE.Vector3(b.x, b.y, -1.15), e.width, e.height);
-      if (Math.hypot(s.x - m.x, s.y - m.y) < Math.max(26, (b.def.size * e.height) / e.rig.view * 1.2)) return b;
+      if (Math.hypot(s.x - m.x, s.y - m.y) < Math.max(m.finger ? 38 : 26, (b.def.size * e.height) / e.rig.view * 1.2)) return b;
     }
     return null;
   }
@@ -231,6 +247,7 @@ export class Expedition {
     const p = this.player, t = this.terrain;
     if (x < 8.6) { this.warn('Too close to the truck to dig.'); return; }
     const before = t.depthAt(x);
+    if (this.spot && !this.disturbed && before > 0.3 && Math.abs(x - this.spot.x) < 1.4) { this.disturbed = true; this.events.toast('This soil has been dug before.', 'info'); }
     const r = digStroke(t, this.deposit.buried, x, tool, this.rand);
     if (r.removed > 0.001) this.tutorial.dug++;
     p.stamina = Math.max(0, p.stamina - tool.stamina * (has(this.profile, 'gloves') ? 0.6 : 1));
@@ -240,6 +257,7 @@ export class Expedition {
       this.audio.clank(); this.world.nudgeObstacle(r.hit);
       this.world.glow.burst({ x, y: y + 0.1, count: 5, colors: r.hit.kind === 'rock' ? [0xfff0b0, 0xffc04a] : [0xd2a878], speed: 2, up: 2, size: 0.07, life: 0.3 });
       if (r.broke) { this.world.removeObstacle(r.broke); this.audio.crumble(); this.engine.rig.addShake(0.16); }
+      else if (r.hit.slab) this.warn('A cut slab with five rings on it. No tool will break it.');
       else if (tool.rockPower < 1 && r.hit.kind === 'rock') this.warn('Rock. Dig around it, or buy a shovel that breaks stone.');
     } else this.audio.dig(r.layer, tool.powered);
     const amount = tool.powered ? 5 : 7 + Math.round(tool.radius * 14);
@@ -248,7 +266,7 @@ export class Expedition {
     if (tool.id === 's6') this.engine.rig.addShake(0.07);
     if (r.tooDeep) this.warn(`Too deep for the ${tool.name}. You need a longer tool.`);
     for (const b of r.damaged) {
-      if (b.def.rarity === 'junk') { this.audio.clank(); continue; }
+      if (b.def.rarity === 'junk' || b.def.story) { this.audio.clank(); continue; }
       this.audio.damage(); this.warn('You damaged a find. Use the trowel (3) up close.');
       this.world.glow.burst({ x: b.x, y: b.y + 0.1, count: 8, colors: [0xff6a4a, 0xffb090], speed: 2, up: 2.4, size: 0.08, life: 0.4 });
     }
@@ -290,7 +308,7 @@ export class Expedition {
       const ax = clamp(this.aimX(), p.x - BALANCE.player.reach, p.x + BALANCE.player.reach), ay = this.terrain.heightAt(ax);
       let best = 1.4;
       for (const b of this.deposit.buried) {
-        if (b.collected) continue;
+        if (b.collected || b.def.silent) continue;
         const dx = b.x - ax, dy = b.y - ay, d = Math.hypot(dx, dy);
         if (d < best) { best = d; this.pinpoint = { dx, dy, closeness: 1 - d / 1.4 }; }
       }

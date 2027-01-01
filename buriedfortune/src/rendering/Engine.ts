@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { device } from '../core/device';
 import { CameraRig } from './CameraRig';
 import { PostFX } from './PostFX';
 import { bakeSurfaces } from './Surfaces';
@@ -15,7 +16,7 @@ export class Engine {
   readonly env: THREE.Texture;
   width = 1; height = 1;
   private slow = 0;
-  private ratio = Math.min(devicePixelRatio, 2);
+  private ratio = Math.min(devicePixelRatio, device.touch ? 1.75 : 2);
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });

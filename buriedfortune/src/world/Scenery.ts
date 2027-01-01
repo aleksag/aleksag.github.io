@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import type { LocationDef, PropKind } from '../core/types';
-import { Rng, noise1 } from '../core/rng';
+import { Rng, noise1, smooth } from '../core/rng';
 import { boulder, build, cyl, part, propMaterial, shared, sphere, swayVertex } from '../rendering/geo';
 import { surfaces } from '../rendering/Surfaces';
 import { PROPS } from '../rendering/models/props';
 import { DIST, TILT } from '../rendering/CameraRig';
-import { CELL, TerrainData } from './TerrainData';
+import { CELL, TerrainData, WATER } from './TerrainData';
 import { BAND } from './TerrainMesh';
 
 const BACK = 10;
@@ -62,9 +62,17 @@ export class Scenery {
 
   /** Ground height anywhere behind the band. */
   groundAt(x: number, z: number) {
+    if (this.loc.theme.river) {
+      // The channel runs along the front and slips behind the spit where the truck is parked.
+      const near = this.terrain.originalAt(x), mid = WATER - 0.5 + noise1(x * 0.3 + z, 21) * 0.14, bank = 0.08 + noise1(x * 0.16 + z * 0.2, 12) * 0.3;
+      const bed = near + (mid - near) * smooth(-4.3, -5.4, z); return bed + (bank - bed) * smooth(-6.6 + noise1(x * 0.3, 8) * 0.5, -8.1, z);
+    }
     const f = Math.min(1, Math.max(0, (-z - BAND) / 5));
     return this.terrain.originalAt(x) * (1 - f * 0.5) + f * noise1(x * 0.13 + z * 0.21, 12) * 0.45;
   }
+
+  /** Under water, or so close to it that nothing grows. */
+  private wet(x: number, z: number) { return !!this.loc.theme.river && (z > -BAND ? this.terrain.originalAt(x) : this.groundAt(x, z)) < WATER + 0.17; }
 
   private buildMeadow(seed: number) {
     const { terrain, loc } = this, x0 = -30, x1 = terrain.width + 30, step = 0.4, zs = Array.from({ length: 17 }, (_, k) => k * 0.62);
@@ -75,6 +83,7 @@ export class Scenery {
         const x = x0 + i * step, z = -BAND - dz;
         pos.push(x, k === 0 ? terrain.originalAt(x) - 0.005 : this.groundAt(x, z), z);
         c.copy(a).lerp(b, 0.5 + 0.5 * noise1(x * 0.4 + k * 3.7, seed % 97)).lerp(haze, (k / zs.length) * 0.3).multiplyScalar(loc.theme.grassAmount > 0.3 ? 0.55 : 0.9);
+        if (this.wet(x, z)) c.set(loc.layers[0].color).multiplyScalar(0.8);
         col.push(c.r, c.g, c.b);
         if (k && i) { const p = k * nx + i; idx.push(p - 1 - nx, p - nx, p - 1, p - nx, p, p - 1); }
       }
@@ -84,9 +93,10 @@ export class Scenery {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96 });
     mat.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, surfaces);
-      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position.xz;');
-      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vP; uniform sampler2D uRelief, uDetail;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\nvec4 re = texture2D(uRelief, vP * .25); diffuseColor.rgb *= (.45 + .5 * texture2D(uDetail, vP * .4).r + .4 * re.z) * (.7 + .6 * texture2D(uRelief, vP * .06).a);')
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vP; varying float vH;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position.xz; vH = position.y;');
+      s.uniforms.uWet = { value: loc.theme.river ? WATER + 0.14 : -99 };
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vP; varying float vH; uniform float uWet; uniform sampler2D uRelief, uDetail;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\nvec4 st = texture2D(uDetail, vP * .3); if (vH < uWet) diffuseColor.rgb *= mix(vec3(.8), mix(vec3(1.1, 1.05, .95), vec3(1.9, 1.8, 1.7), fract(st.b * 7.3)), st.g);\nvec4 re = texture2D(uRelief, vP * .25); diffuseColor.rgb *= (.45 + .5 * texture2D(uDetail, vP * .4).r + .4 * re.z) * (.7 + .6 * texture2D(uRelief, vP * .06).a);')
         .replace('#include <normal_fragment_maps>', 'normal = normalize(normal + mat3(viewMatrix) * vec3(re.x * 2. - 1., 0., -(re.y * 2. - 1.)) * .55);');
     };
     const m = new THREE.Mesh(g, mat); m.receiveShadow = true;
@@ -113,18 +123,20 @@ export class Scenery {
       s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
     };
     this.disposables.push(g, mat);
-    const LEN = 8, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c1 = new THREE.Color(loc.theme.grass[0]), c2 = new THREE.Color(loc.theme.grass[1]), dry = new THREE.Color(0xb39a55), c = new THREE.Color(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+    const LEN = 8, m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c1 = new THREE.Color(loc.theme.grass[0]), c2 = new THREE.Color(loc.theme.grass[1]), straw = new THREE.Color(0xb39a55), c = new THREE.Color(), v = new THREE.Vector3(), sc = new THREE.Vector3();
     for (let x0 = -16; x0 < W + 16; x0 += LEN) {
       const spots: { x: number; z: number; band: boolean }[] = [];
       for (let i = 0; i < LEN * 105 * amount; i++) { const x = x0 + rng.range(0, LEN); if (x > 0.05 && x < W - 0.05) spots.push({ x, z: -Math.pow(rng.next(), 1.25) * (BAND - 0.02) - 0.01, band: true }); }
       for (let i = 0; i < LEN * 150 * amount; i++) spots.push({ x: x0 + rng.range(0, LEN), z: -BAND - Math.pow(rng.next(), 1.5) * (BACK - BAND), band: false });
       const im = new THREE.InstancedMesh(g, mat, spots.length); im.receiveShadow = true;
+      const none = new THREE.Matrix4().makeScale(0, 0, 0);
       spots.forEach((b, i) => {
+        if (this.wet(b.x, b.z)) { im.setMatrixAt(i, none); return; }
         // Short where people walk and dig, wilder further back, patchy everywhere.
         const patch = 0.5 + 0.5 * noise1(b.x * 0.5 + b.z * 0.8, 5), s = rng.range(0.55, 1.05) * (b.band ? 0.8 : 1 + patch * 0.75);
         q.setFromEuler(e.set(0, rng.range(0, 6.28), 0));
         im.setMatrixAt(i, m.compose(v.set(b.x, (b.band ? terrain.originalAt(b.x) : this.groundAt(b.x, b.z)) - 0.01, b.z), q, sc.set(s, s * rng.range(0.8, 1.2), s)));
-        im.setColorAt(i, c.copy(c1).lerp(c2, patch * 0.6 + rng.next() * 0.4).lerp(dry, rng.next() < 0.12 ? 0.6 : 0.08));
+        im.setColorAt(i, c.copy(c1).lerp(c2, patch * 0.6 + rng.next() * 0.4).lerp(straw, rng.next() < 0.12 ? 0.6 : 0.08));
         if (b.band) { const k = Math.round(b.x / CELL); (this.tufts.get(k) ?? this.tufts.set(k, []).get(k)!).push({ mesh: im, i }); }
       });
       im.computeBoundingSphere(); this.group.add(im); this.disposables.push(im);
@@ -158,7 +170,7 @@ export class Scenery {
       for (let i = 0; i < im.count; i++) {
         if (i % 6 === 0) { cx = rng.range(-6, W + 6); cz = rng.range(-9, -2.7); }
         const x = cx + rng.range(-1.1, 1.1), z = Math.min(-BAND - 0.08, cz + rng.range(-0.8, 0.8));
-        im.setMatrixAt(i, m.compose(v.set(x, this.groundAt(x, z), z), q.setFromAxisAngle(up, rng.range(0, 6.28)), s3.setScalar(rng.range(lo, hi))));
+        im.setMatrixAt(i, m.compose(v.set(x, this.groundAt(x, z), z), q.setFromAxisAngle(up, rng.range(0, 6.28)), s3.setScalar(geo !== kinds[0][0] && this.wet(x, z) ? 0 : rng.range(lo, hi))));
       }
       this.group.add(im); this.disposables.push(geo, im);
     }
@@ -171,7 +183,7 @@ export class Scenery {
       const spots: { x: number; z: number; s: number; r: number }[][] = variants.map(() => []);
       const size = BIG[kind] ?? 1;
       for (let i = 0; i < count; i++) for (let tries = 0; tries < 12; tries++) {
-        const x = rng.range(-6, W + 6), z = size > 3.5 ? rng.range(-7.5, -6) : ['oak', 'pine', 'birch', 'palm'].includes(kind) ? rng.range(-9, -4.8) : ['fence', 'bench', 'lamp', 'hedge'].includes(kind) ? rng.range(-4.4, -3.4) : -rng.range(3.4, BACK - 1);
+        const x = rng.range(-6, W + 6), z = this.loc.theme.river ? rng.range(-11, -8.3) : size > 3.5 ? rng.range(-7.5, -6) : ['oak', 'pine', 'birch', 'palm'].includes(kind) ? rng.range(-9, -4.8) : ['fence', 'bench', 'lamp', 'hedge'].includes(kind) ? rng.range(-4.4, -3.4) : -rng.range(3.4, BACK - 1);
         if (this.keepClear(x, z) || taken.some((t) => Math.abs(t[0] - x) < (t[2] + size) * 0.55 && Math.abs(t[1] - z) < (Math.max(t[2], size) >= 6 ? 6 : 1.3))) continue;
         taken.push([x, z, size]);
         const tree = kind === 'oak' || kind === 'pine' || kind === 'birch' || kind === 'palm';

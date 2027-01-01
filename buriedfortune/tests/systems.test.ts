@@ -3,7 +3,7 @@ import { newProfile, SaveManager } from '../src/core/profile';
 import { Rng } from '../src/core/rng';
 import type { FoundItem } from '../src/core/types';
 import { DETECTORS, DIGGERS } from '../src/data/equipment';
-import { LOCATIONS, locationById } from '../src/data/locations';
+import { LOCATIONS, SITES, locationById } from '../src/data/locations';
 import { MUSEUM_SETS, TREASURES, treasureById } from '../src/data/treasures';
 import { response, sense } from '../src/systems/Detection';
 import * as eco from '../src/systems/Economy';
@@ -109,7 +109,7 @@ describe('economy', () => {
     expect(eco.claimSets(p)).toHaveLength(1); expect(eco.claimSets(p)).toHaveLength(0); expect(p.money).toBe(540);
   });
   test('a broke player can always keep playing', () => { const p = newProfile(1); p.money = 0; expect(park.fee).toBe(0); expect(p.permits).toContain('park'); eco.transact(p, 'x', -50); expect(p.money).toBe(0); });
-  test('every treasure can be found somewhere', () => { for (const t of TREASURES) expect(LOCATIONS.some((l) => l.rarity[t.rarity] > 0 && t.tags.some((g) => (l.tags[g] ?? 0) > 0)), t.id).toBe(true); });
+  test('every treasure can be found somewhere', () => { for (const t of TREASURES) expect(SITES.some((l) => l.rarity[t.rarity] > 0 && t.tags.some((g) => (l.tags[g] ?? 0) > 0)), t.id).toBe(true); });
 });
 
 describe('saves', () => {

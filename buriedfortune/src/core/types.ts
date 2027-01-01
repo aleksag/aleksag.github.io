@@ -7,12 +7,13 @@ export type Metal =
 
 /** Loot tags connect a location's history to what can be found there. */
 export type LootTag =
-  | 'modern' | 'rural' | 'sea' | 'wild' | 'village' | 'noble' | 'mining' | 'desert' | 'ancient';
+  | 'modern' | 'rural' | 'sea' | 'wild' | 'village' | 'noble' | 'mining' | 'desert' | 'ancient' | 'river';
 
 export type ModelKind =
   | 'coin' | 'coins' | 'ring' | 'gemring' | 'cap' | 'nail' | 'can' | 'scrap' | 'hammer' | 'foil' | 'watch'
   | 'cup' | 'necklace' | 'nugget' | 'brooch' | 'helmet' | 'sword' | 'chest' | 'hoard' | 'idol' | 'crown'
-  | 'mask' | 'bell' | 'key' | 'spoon' | 'horseshoe' | 'bar' | 'dagger' | 'kettle' | 'compass' | 'disc';
+  | 'mask' | 'bell' | 'key' | 'spoon' | 'horseshoe' | 'bar' | 'dagger' | 'kettle' | 'compass' | 'disc'
+  | 'tooth' | 'leafgold' | 'bottle' | 'slate' | 'plumb' | 'horn' | 'tinderbox' | 'reserve';
 
 export interface TreasureDef {
   id: string;
@@ -36,6 +37,25 @@ export interface TreasureDef {
   tags: LootTag[];
   /** Relative frequency within its rarity. Default 1. */
   weightFactor?: number;
+  /** Part of the trail: kept in the notebook, never carried, sold or donated. */
+  story?: boolean;
+  /** Not metal, so no detector or pinpointer hears it. */
+  silent?: boolean;
+}
+
+/** Progress on Ada Quill's trail. */
+export interface StoryState {
+  /** The rumour has been in the paper. */
+  heard: boolean;
+  /** Something new to read in the notebook. */
+  unread: boolean;
+  /** Story items held, and landmarks read. */
+  found: string[]; read: string[];
+  /** Hints taken, by clue. */
+  hints: Record<string, number>;
+  /** Where the cipher dial was left. */
+  dial: number;
+  mapped: boolean; lit: boolean; done: boolean;
 }
 
 export interface DetectorDef {
@@ -92,9 +112,23 @@ export interface DiggerDef {
   color: number;
 }
 
+export interface PanDef {
+  id: string;
+  tier: number;
+  name: string;
+  tagline: string;
+  perk: string;
+  price: number;
+  /** Gravel per filling, relative to the Tin Pan. */
+  load: number;
+  /** 0..1, how well the riffles hold gold while washing. */
+  grip: number;
+  color: number;
+}
+
 export type AccessoryId =
   | 'pinpointer' | 'backpack1' | 'backpack2' | 'batteries' | 'gloves' | 'mineralScanner'
-  | 'cleaningKit' | 'appraisalKit' | 'historicalMaps';
+  | 'cleaningKit' | 'appraisalKit' | 'historicalMaps' | 'sieve';
 
 export interface AccessoryDef {
   id: AccessoryId;
@@ -117,8 +151,12 @@ export interface LocationTheme {
   /** 0..1 grass density */
   grassAmount: number;
   props: [PropKind, number][];
-  ambience: 'birds' | 'waves' | 'forest' | 'wind' | 'desert';
+  ambience: 'birds' | 'waves' | 'forest' | 'wind' | 'desert' | 'river';
   mountains?: boolean; sea?: boolean;
+  /** A river runs along the front. The site is worked with a pan instead of a detector. */
+  river?: boolean;
+  /** 0..1, how dark it is at midday. */
+  gloom?: number;
 }
 
 export interface LocationDef {
@@ -191,10 +229,16 @@ export interface Profile {
   /** defId -> number found, drives the journal. */
   journal: Record<string, { count: number; best: number }>;
   museum: string[];
+  /** Grams of river gold in the vial, sold by weight. */
+  dust: number;
+  pan: string;
+  ownedPans: string[];
   setsClaimed: string[];
   market: Record<Category, number[]>;
   headline: string;
   ledger: LedgerEntry[];
-  stats: { expeditions: number; found: number; holes: number; earned: number; spent: number; bestFind: number; bestFindName: string };
+  stats: { expeditions: number; found: number; holes: number; panned: number; earned: number; spent: number; bestFind: number; bestFindName: string };
   tutorialDone: boolean;
+  panningTaught: boolean;
+  story: StoryState;
 }

@@ -1,25 +1,31 @@
+import { device } from '../core/device';
 import { conditionName, money, range } from '../core/format';
 import type { FoundItem, Profile, Settings } from '../core/types';
 import { METALS, RARITIES, treasureById } from '../data/treasures';
+import { CREEK } from '../data/panning';
 import type { Expedition } from '../game/Expedition';
 import { TOWN_BUILDINGS, type Town } from '../game/Town';
 import type { BuildingId } from '../rendering/models/buildings';
-import { estimate, netWorth, pawnOffer, type DayReport } from '../systems/Economy';
+import { dustOffer, estimate, netWorth, pawnOffer, type DayReport } from '../systems/Economy';
 import { btn, empty, itemRow, itemThumb, type Panel, type UiContext } from './context';
 import { Hud } from './Hud';
+import { RiverHud } from './RiverHud';
+import { dustDisplay } from '../rendering/models/equipment';
 import { homePanel } from './screens/home';
 import { mapPanel } from './screens/map';
 import { shopPanel } from './screens/shop';
 import { auctionPanel, museumPanel, pawnPanel, workshopPanel } from './screens/trade';
+import { notebookPanel } from './screens/notebook';
+import type { Landmark } from '../data/story';
 import { Tutorial } from './Tutorial';
 
 const PANELS: Record<BuildingId, (c: UiContext) => Panel> = { shop: shopPanel, pawn: pawnPanel, auction: auctionPanel, museum: museumPanel, land: mapPanel, workshop: workshopPanel, home: homePanel };
 export interface MenuActions { continue(slot: number): void; create(slot: number): void; remove(slot: number): void; slots(): (Profile | null)[] }
-export interface ResultData { place: string; finds: FoundItem[]; fee: number; upkeep: number; report: DayReport; late: boolean }
+export interface ResultData { place: string; finds: FoundItem[]; /** Grams of gold from a river trip, or null for a dig. */ dust: number | null; fee: number; upkeep: number; report: DayReport; late: boolean }
 
 /** Owns every DOM layer above the canvas. */
 export class Ui {
-  readonly hud: Hud; readonly tutorial: Tutorial;
+  readonly hud: Hud; readonly river: RiverHud; readonly tutorial: Tutorial;
   private layer = (cls: string) => { const d = document.createElement('div'); d.className = cls; this.root.append(d); return d; };
   private town: HTMLElement; private menu: HTMLElement; private host: HTMLElement; private toasts: HTMLElement; private reveal: HTMLElement; private fade: HTMLElement;
   private panel: Panel | null = null; private onClosed: (() => void) | null = null;
@@ -29,8 +35,8 @@ export class Ui {
   private purse = 0;
 
   constructor(private root: HTMLElement, private ctx: UiContext) {
-    this.hud = new Hud(ctx); this.tutorial = new Tutorial(() => ctx.audio.uncover());
-    this.layer('vignette'); root.append(this.hud.root, this.tutorial.root);
+    this.hud = new Hud(ctx); this.river = new RiverHud(ctx); this.tutorial = new Tutorial(() => ctx.audio.uncover());
+    this.layer('vignette'); root.append(this.hud.root, this.river.root, this.tutorial.root);
     this.town = this.layer('town'); this.menu = this.layer('menu'); this.host = this.layer('modal'); this.reveal = this.layer('reveal'); this.toasts = this.layer('toasts'); this.fade = this.layer('fade');
     for (const e of [this.town, this.menu, this.host, this.reveal]) e.hidden = true;
     this.toasts.setAttribute('role', 'status');
@@ -39,7 +45,7 @@ export class Ui {
       if (t === this.host || t.closest('[data-close]')) { if (this.panel?.closable !== false) this.closePanel(); return; }
       const el = t.closest<HTMLElement>('[data-act]');
       if (!el || !this.panel?.act) return;
-      const cur = this.panel, r = cur.act!(el.dataset.act!, el.dataset.arg ?? '', el);
+      const cur = this.panel, r = cur.act!(el.dataset.act!, el.dataset.arg ?? '', el, e);
       if (r !== false && this.panel === cur) this.renderPanel();
     });
     this.host.addEventListener('input', (e) => { const t = e.target as HTMLInputElement; this.panel?.input?.(t.name, +t.value); });
@@ -64,13 +70,13 @@ export class Ui {
   // --- Town ---------------------------------------------------------------------
   showTown(town: Town) {
     this.townRef = town; this.menu.hidden = true; this.town.hidden = false; this.signs.clear();
-    this.town.innerHTML = `<div class="hud-top"><div class="purse"><b data-t="money"></b><small>Net worth <span data-t="worth"></span></small></div><div class="paper"><small data-t="day"></small><p data-t="news"></p></div><div class="hud-right"><button class="round pause" aria-label="Menu" data-t="menu"><i></i><i></i></button></div></div><div class="tip" data-t="tip"></div>`;
+    this.town.innerHTML = `<div class="hud-top"><div class="purse"><b data-t="money"></b><small>Net worth <span data-t="worth"></span></small></div><div class="paper"><small data-t="day"></small><p data-t="news"></p></div><div class="hud-right"><button class="round pause" aria-label="Menu" data-t="menu"><i></i><i></i></button></div></div><div class="signs"></div><div class="tip" data-t="tip"></div>`; const row = this.town.querySelector('.signs')!;
     for (const b of TOWN_BUILDINGS) {
       const e = document.createElement('button'); e.className = 'sign'; e.innerHTML = `<span><b>${b.label}</b><small>${b.sub}</small></span>`;
       const on = () => town.setHover(b.id), off = () => town.setHover(null);
       e.addEventListener('mouseenter', on); e.addEventListener('focus', on); e.addEventListener('mouseleave', off); e.addEventListener('blur', off);
       e.addEventListener('click', () => { this.ctx.audio.click(); this.open(PANELS[b.id](this.ctx)); });
-      this.town.append(e); this.signs.set(b.id, e);
+      row.append(e); this.signs.set(b.id, e);
     }
     this.town.querySelector('[data-t=menu]')!.addEventListener('click', () => this.onMenu());
     this.purse = this.ctx.profile.money; this.refreshTown();
@@ -81,10 +87,11 @@ export class Ui {
     if (!this.townRef) return;
     const p = this.ctx.profile, set = (k: string, v: string) => { this.town.querySelector(`[data-t=${k}]`)!.textContent = v; };
     set('worth', money(netWorth(p))); set('day', `Day ${p.day}`); set('news', p.headline);
-    const sellable = p.stash.length > 0, next = p.stats.expeditions === 0;
+    const sellable = p.stash.length > 0 || p.dust > 0, next = p.stats.expeditions === 0;
     const [target, tip]: [BuildingId, string] = next ? ['land', 'Start at the Land Office. Willow Park is free to dig.']
+      : p.story.unread ? ['home', p.story.found.length ? 'There is something new in your notebook at Home.' : 'There is an odd story in today\'s paper. You kept the cutting at Home.']
       : sellable && p.money < 400 ? ['pawn', 'The Pawn Shop buys finds for cash.']
-        : (p.money >= 120 && p.digger === 's1') || (p.money >= 240 && p.detector === 'd1') ? ['shop', 'You can afford new gear at the Equipment Shop.'] : ['land', ''];
+        : (p.money >= 120 && p.digger === 's1') || (p.money >= 240 && p.detector === 'd1') ? ['shop', 'You can afford new gear at the Equipment Shop.'] : p.money >= CREEK.permit + 200 && !p.permits.includes(CREEK.id) ? ['land', 'The Land Office is selling a gold claim on Amber Creek.'] : ['land', ''];
     const tipEl = this.town.querySelector<HTMLElement>('[data-t=tip]')!; tipEl.textContent = tip; tipEl.hidden = !tip;
     this.signs.forEach((s, id) => s.classList.toggle('hint', !!tip && id === target));
   }
@@ -92,6 +99,7 @@ export class Ui {
     const t = this.townRef!; this.purse += (this.ctx.profile.money - this.purse) * Math.min(1, dt * 8);
     if (Math.abs(this.purse - this.ctx.profile.money) < 0.6) this.purse = this.ctx.profile.money;
     this.town.querySelector('[data-t=money]')!.textContent = money(this.purse);
+    const narrow = t.narrow; this.town.classList.toggle('narrow', narrow); if (narrow) return;
     for (const b of TOWN_BUILDINGS) { const r = t.rect(b), s = this.signs.get(b.id)!; s.style.transform = `translate(${r.x}px,${r.y}px)`; s.style.width = `${r.w}px`; s.style.height = `${r.h}px`; }
   }
   update(dt: number) { if (this.townRef && !this.town.hidden) this.updateTown(dt); this.ctx.preview.update(dt); }
@@ -131,10 +139,10 @@ export class Ui {
   openSettings(after: (() => void) | null = null) {
     this.open({ title: 'Settings', render: () => this.settingsHtml() + '<p class="hint">Shadows change when you next travel.</p>', input: this.settingsInput, act: (a) => { if (a === 'shadows') { this.ctx.settings.shadows = !this.ctx.settings.shadows; this.onSettings(this.ctx.settings); } } }, after);
   }
-  openPause(where: 'field' | 'town', a: { home(): void; menu(): void }, onClosed: () => void) {
-    const keys = [['A D / ← →', 'Walk'], ['Space', 'Sweep detector'], ['Left mouse', 'Dig'], ['E', 'Pick up / drive home'], ['1 2 3', 'Switch tool'], ['Q', 'Mute iron'], ['F', 'Plant flag'], ['Tab', 'Backpack'], ['Wheel', 'Zoom']];
-    this.open({ title: where === 'field' ? 'Paused' : 'Menu', input: this.settingsInput,
-      render: () => `<div class="pause"><div class="col">${btn('resume', '', 'Resume', { cls: 'gold big' })}${where === 'field' ? btn('home', '', 'Drive home with your finds', { cls: 'big' }) : ''}${btn('menu', '', where === 'field' ? 'Quit to menu and lose this trip' : 'Save and quit to menu', { cls: 'ghost' })}</div>${this.settingsHtml()}<dl class="keys">${keys.map(([k, v]) => `<dt><kbd>${k}</kbd></dt><dd>${v}</dd>`).join('')}</dl></div>`,
+  openPause(where: 'field' | 'river' | 'town', a: { home(): void; menu(): void }, onClosed: () => void) {
+    const out = where !== 'town', keys = device.touch ? where === 'river' ? [['Arrows', 'Wade'], ['Circles', 'Swirl: breaks up clay'], ['Side to side', 'Shake: sinks the gold'], ['Lever down', 'Tip the pan'], ['Up and down', 'Push, while tipped: washes the top off'], ['Lever up', 'Lean back and fan the sand'], ['Tap', 'Tap the rim, lift a stone, pick up gold'], ['Pinch', 'Zoom']] : [['Arrows', 'Walk'], ['Sweep', 'Hold to use the detector'], ['Hold the ground', 'Dig there'], ['Tap a label', 'Pick up, read or drive home'], ['Flag', 'Mark a spot'], ['Pinch', 'Zoom']] : where === 'river' ? [['A D / ← →', 'Walk'], ['E', 'Fill or empty the pan'], ['Mouse in circles', 'Swirl: breaks up clay'], ['Mouse side to side', 'Shake: sinks the gold'], ['Left mouse', 'Tip the pan, pull down for more'], ['Mouse away and back', 'Push: washes the top off'], ['Right mouse', 'Lean back and fan the sand'], ['Click', 'Tap the rim, or lift out a stone'], ['A D, W S, or in a ring', 'Shake, push or swirl by keyboard'], ['Space / F / T', 'Tip, lean back, tap by keyboard'], ['Wheel', 'Zoom']] : [['A D / ← →', 'Walk'], ['Space', 'Sweep detector'], ['Left mouse', 'Dig'], ['E', 'Pick up / drive home'], ['1 2 3', 'Switch tool'], ['Q', 'Mute iron'], ['F', 'Plant flag'], ['Tab', 'Backpack'], ['R', 'Look at a landmark'], ['Wheel', 'Zoom']];
+    this.open({ title: out ? 'Paused' : 'Menu', input: this.settingsInput,
+      render: () => `<div class="pause"><div class="col">${btn('resume', '', 'Resume', { cls: 'gold big' })}${out ? btn('home', '', 'Drive home with your finds', { cls: 'big' }) : ''}${btn('menu', '', out ? 'Quit to menu and lose this trip' : 'Save and quit to menu', { cls: 'ghost' })}</div>${this.settingsHtml()}<dl class="keys ${device.touch ? 'by-hand' : ''}">${keys.map(([k, v]) => `<dt><kbd>${k}</kbd></dt><dd>${v}</dd>`).join('')}</dl></div>`,
       act: (x) => { if (x === 'resume') { this.closePanel(); return false; } if (x === 'home' || x === 'menu') { this.onClosed = null; this.closePanel(); a[x](); return false; } if (x === 'shadows') { this.ctx.settings.shadows = !this.ctx.settings.shadows; this.onSettings(this.ctx.settings); } } }, onClosed);
   }
   openBag(ex: Expedition, onClosed: () => void) {
@@ -144,14 +152,27 @@ export class Ui {
   }
 
   openResults(d: ResultData, done: () => void) {
-    const p = this.ctx.profile, worth = d.finds.reduce((a, i) => a + pawnOffer(p, i), 0), auctions = d.report.sales.reduce((a, s) => a + s.price - s.fee, 0), net = worth - d.fee - d.upkeep;
+    const p = this.ctx.profile, river = d.dust !== null, gold = river ? dustOffer({ ...p, dust: d.dust! }) : 0, worth = d.finds.reduce((a, i) => a + pawnOffer(p, i), 0) + gold, auctions = d.report.sales.reduce((a, s) => a + s.price - s.fee, 0), net = worth - d.fee - d.upkeep;
     const best = [...d.finds].sort((a, b) => pawnOffer(p, b) - pawnOffer(p, a));
-    this.open({ title: d.late ? 'Sunset' : 'Trip over', subtitle: `${d.finds.length} find${d.finds.length === 1 ? '' : 's'} from ${d.place}`, closable: false,
-      render: () => `<div class="haul">${best.map((i, k) => `<figure style="--d:${k * 60}ms" title="${treasureById(i.defId).name}">${itemThumb(this.ctx, i)}<figcaption>${range(estimate(p, i))}</figcaption></figure>`).join('') || empty('No finds', 'Try sweeping slower, and dig where the beeps are fastest.')}</div>
-        <ul class="ledger sum"><li><span>Pawn value of finds</span><b class="up">+${money(worth)}</b></li>${d.fee ? `<li><span>Site fee, already paid</span><b class="down">-${money(d.fee)}</b></li>` : ''}${d.upkeep ? `<li><span>Gear upkeep</span><b class="down">-${money(d.upkeep)}</b></li>` : ''}<li class="total"><span>${net >= 0 ? 'Estimated profit' : 'Estimated loss'}</span><b class="${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : ''}${money(net)}</b></li>
+    this.open({ title: d.late ? 'Sunset' : 'Trip over', subtitle: river ? `${d.dust!.toFixed(1)} g of gold from ${d.place}` : `${d.finds.length} find${d.finds.length === 1 ? '' : 's'} from ${d.place}`, closable: false,
+      render: () => `<div class="haul">${river && d.dust! > 0 ? `<figure class="dust"><img class="thumb" src="${this.ctx.preview.thumbOf('dust', dustDisplay)}" alt=""><figcaption>${d.dust!.toFixed(1)} g dust</figcaption></figure>` : ''}${best.map((i, k) => `<figure style="--d:${k * 60}ms" title="${treasureById(i.defId).name}">${itemThumb(this.ctx, i)}<figcaption>${range(estimate(p, i))}</figcaption></figure>`).join('') || (river ? (d.dust ? '' : empty('No gold', 'Pan just downstream of boulders, and shake the pan before you tip it.')) : empty('No finds', 'Try sweeping slower, and dig where the beeps are fastest.'))}</div>
+        <ul class="ledger sum"><li><span>${river ? 'Pawn value of gold and finds' : 'Pawn value of finds'}</span><b class="up">+${money(worth)}</b></li>${d.fee ? `<li><span>Site fee, already paid</span><b class="down">-${money(d.fee)}</b></li>` : ''}${d.upkeep ? `<li><span>Gear upkeep</span><b class="down">-${money(d.upkeep)}</b></li>` : ''}<li class="total"><span>${net >= 0 ? 'Estimated profit' : 'Estimated loss'}</span><b class="${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : ''}${money(net)}</b></li>
         ${d.report.sales.map((s) => `<li><span>Auction: ${treasureById(s.item.defId).name} sold for ${money(s.price)}</span><b class="up">+${money(s.price - s.fee)}</b></li>`).join('')}</ul>${auctions ? '<p class="hint">Auction money has been added to your cash.</p>' : ''}
         <footer class="row">${btn('town', '', 'Back to town', { cls: 'gold big' })}</footer>`,
       act: (a) => { if (a === 'town') { this.closePanel(); return false; } } }, done);
+  }
+
+  openNotebook(onClosed: () => void) { this.open(notebookPanel(this.ctx), onClosed); }
+  /** What a landmark says, over the paused trip. */
+  openLandmark(l: Landmark, onClosed: () => void) {
+    this.open({ title: l.name[0].toUpperCase() + l.name.slice(1), render: () => `<div class="carving">${l.text.split('\n').map((t) => `<p>${t}</p>`).join('')}</div><footer class="row"><small>Paces are now counted from here.</small>${btn('ok', '', 'Close', { cls: 'gold' })}</footer>`, act: () => { this.closePanel(); return false; } }, onClosed);
+  }
+  /** A piece of the trail: a reveal like any great find, but with nothing about money. */
+  showKept(item: FoundItem, done: () => void) {
+    const d = treasureById(item.defId);
+    this.revealDone = done; this.revealAt = performance.now(); this.reveal.hidden = false; this.reveal.style.setProperty('--r', '#c79a4b'); this.reveal.dataset.rarity = 'rare';
+    this.reveal.innerHTML = `<div class="rays"></div><div class="reveal-card"><div class="stage"></div><div class="label"><p class="rare-tag">Kept, not for sale</p><h2>${d.name}</h2><p class="desc">${d.desc}</p><button class="btn gold big">Put it in the notebook</button></div></div>`;
+    this.ctx.preview.start(item, this.reveal.querySelector('.stage')!);
   }
 
   // --- Discovery -----------------------------------------------------------------------
@@ -164,7 +185,7 @@ export class Ui {
     }
     this.revealDone = done; this.revealAt = performance.now(); this.reveal.hidden = false; this.reveal.style.setProperty('--r', r.color); this.reveal.dataset.rarity = d.rarity;
     this.reveal.innerHTML = `<div class="rays"></div><div class="reveal-card"><div class="stage"></div><div class="label"><p class="rare-tag">${r.name}${isNew ? '<em>First one found</em>' : ''}</p><h2>${d.name}</h2><p class="desc">${d.desc}</p>
-      <dl><div><dt>${item.appraised ? 'Value' : 'Estimate'}</dt><dd>${est}</dd></div><div><dt>Condition</dt><dd>${conditionName(item.condition)}</dd></div><div><dt>Metal</dt><dd>${METALS[d.metal].name}</dd></div><div><dt>Weight</dt><dd>${d.weight < 1 ? `${Math.round(d.weight * 1000)} g` : `${d.weight} kg`}</dd></div>${d.period ? `<div><dt>Period</dt><dd>${d.period}</dd></div>` : ''}</dl><button class="btn gold big">Put it in the backpack</button></div></div>`;
+      <dl><div><dt>${item.appraised ? 'Value' : 'Estimate'}</dt><dd>${est}</dd></div><div><dt>Condition</dt><dd>${conditionName(item.condition)}</dd></div><div><dt>Metal</dt><dd>${METALS[d.metal].name}</dd></div><div><dt>Weight</dt><dd>${d.weight < 1 ? `${Math.round(d.weight * 1000)} g` : `${d.weight} kg`}</dd></div>${d.period ? `<div><dt>Period</dt><dd>${d.period}</dd></div>` : ''}</dl><button class="btn gold big">Keep it</button></div></div>`;
     this.ctx.preview.start(item, this.reveal.querySelector('.stage')!);
   }
   /** Ignores input for a moment so a held key cannot skip a once-in-a-lifetime find. */

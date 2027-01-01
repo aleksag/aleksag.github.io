@@ -1,6 +1,7 @@
 import type { Category, FoundItem, Profile, Settings } from './types';
 import { BALANCE } from '../data/balance';
 import { CATEGORIES } from '../data/treasures';
+import { newStory } from '../systems/Story';
 
 export const SAVE_VERSION = 1;
 export const SLOTS = [1, 2, 3] as const;
@@ -13,9 +14,9 @@ export function newProfile(seed = Math.floor(Math.random() * 1e9)): Profile {
   return {
     version: SAVE_VERSION, money: BALANCE.startMoney, day: 1, seed,
     detector: 'd1', digger: 's1', ownedDetectors: ['d1'], ownedDiggers: ['s1'], accessories: [], permits: ['park'],
-    stash: [], auctions: [], journal: {}, museum: [], setsClaimed: [], market,
+    stash: [], auctions: [], journal: {}, museum: [], dust: 0, pan: 'p1', ownedPans: ['p1'], setsClaimed: [], market,
     headline: 'Metal detecting now allowed in Willow Park.', ledger: [],
-    stats: { expeditions: 0, found: 0, holes: 0, earned: 0, spent: 0, bestFind: 0, bestFindName: '' }, tutorialDone: false,
+    stats: { expeditions: 0, found: 0, holes: 0, panned: 0, earned: 0, spent: 0, bestFind: 0, bestFindName: '' }, tutorialDone: false, panningTaught: false, story: newStory(),
   };
 }
 
@@ -33,7 +34,7 @@ export class SaveManager {
       if (!data || data.version !== SAVE_VERSION || typeof data.money !== 'number') return null;
       // Fields added after a save was written fall back to fresh defaults.
       const base = newProfile(data.seed);
-      return { ...base, ...data, stats: { ...base.stats, ...data.stats }, market: { ...base.market, ...data.market } };
+      return { ...base, ...data, stats: { ...base.stats, ...data.stats }, market: { ...base.market, ...data.market }, story: { ...base.story, ...data.story } };
     } catch { return null; }
   }
   save(slot: number, p: Profile): boolean {

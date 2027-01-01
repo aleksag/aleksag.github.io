@@ -45,14 +45,17 @@ export class Town {
     const rig = engine.rig; rig.limits = [30, 80]; rig.minView = 8; rig.maxView = 40;
     this.fit(); rig.snap();
   }
+  get narrow() { return innerWidth < 640 && innerHeight > innerWidth; }
   setHover(id: BuildingId | null) { this.hover = id; }
   setPack(l: 0 | 1 | 2) { this.character.setPack(l); }
 
   private fit() {
     // Always fit the whole street, whatever the window shape.
     const rig = this.engine.rig;
-    rig.targetView = Math.max(13, 40.5 / rig.aspect); rig.tx = 54.8;
+    // Narrow screens list the buildings below instead, so the camera can stand closer and follow the walker.
+    rig.targetView = this.narrow ? 19 / rig.aspect : Math.max(13, 40.5 / rig.aspect); rig.tx = this.narrow ? this.player?.x ?? 52 : 54.8;
     // On the title screen the camera sinks, so the name can lie in the soil. Taller windows see deeper, so it sinks less there.
+    if (this.narrow) { rig.ty = rig.targetView * (this.title ? 0.2 : 0.09); return; }
     rig.ty = rig.targetView * Math.max(this.title ? 0.02 : 0.235, 0.55 - 0.317 * (innerWidth / innerHeight));
   }
   update(dt: number) {
